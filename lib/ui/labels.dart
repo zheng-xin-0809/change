@@ -25,3 +25,21 @@ String bodyPartLabel(AppLocalizations l, BodyPart part) => switch (part) {
   BodyPart.upperLegs => l.bodyUpperLegs,
   BodyPart.waist => l.bodyWaist,
 };
+
+String weekdayLabel(AppLocalizations l, int weekday) => switch (weekday) {
+  1 => l.weekdayMonday,
+  2 => l.weekdayTuesday,
+  3 => l.weekdayWednesday,
+  4 => l.weekdayThursday,
+  5 => l.weekdayFriday,
+  6 => l.weekdaySaturday,
+  7 => l.weekdaySunday,
+  _ => throw ArgumentError('Invalid weekday'),
+};
+
+String scheduleLabel(AppLocalizations l, DaySchedule? schedule) {
+  if (schedule == null) return l.scheduleUnset;
+  if (schedule.kind == DayKind.rest) return l.kindRest;
+  return '${l.kindTraining} · ${timeLabel(l, schedule.time!)}\n'
+      '${schedule.bodyParts.map((part) => bodyPartLabel(l, part)).join(', ')}';
+}

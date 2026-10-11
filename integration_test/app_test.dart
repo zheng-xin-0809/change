@@ -48,6 +48,18 @@ void main() {
         await controller.createPlan('Weekend');
         await controller.activatePlan(controller.plans.last.id);
         await controller.renamePlan(controller.plans.last.id, 'Weekend 自填');
+        await controller.saveWeeklySchedule(
+          1,
+          const DaySchedule(
+            kind: DayKind.training,
+            time: TrainingTime.beforeLunch,
+            bodyParts: [BodyPart.back, BodyPart.upperArms],
+          ),
+        );
+        await controller.saveDateSchedule(
+          '2026-10-12',
+          const DaySchedule(kind: DayKind.rest),
+        );
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const ValueKey('nav_2')));
         await tester.pumpAndSettle();
@@ -74,6 +86,17 @@ void main() {
         expect(controller.accentColor.hex, '#D04020');
         expect(controller.plans, hasLength(2));
         expect(controller.activePlan!.name, 'Weekend 自填');
+        expect(controller.weeklySchedule(1)!.time, TrainingTime.beforeLunch);
+        expect(controller.weeklySchedule(1)!.bodyParts, [
+          BodyPart.back,
+          BodyPart.upperArms,
+        ]);
+        expect(controller.scheduleForDate('2026-10-12')!.kind, DayKind.rest);
+        await controller.restoreDateSchedule('2026-10-12');
+        expect(
+          controller.scheduleForDate('2026-10-12')!.kind,
+          DayKind.training,
+        );
         expect(
           (await store.weightFor(localDateKey(DateTime.now())))!.kilograms,
           65.5,

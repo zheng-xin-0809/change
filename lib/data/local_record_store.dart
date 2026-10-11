@@ -18,6 +18,12 @@ abstract interface class RecordStore {
   Future<List<TrainingPlan>> renamePlan(String id, String name);
   Future<List<TrainingPlan>> activatePlan(String id);
   Future<List<TrainingPlan>> deletePlan(String id);
+  Future<List<PlanDay>> planDays(String planId);
+  Future<List<DayOverride>> dayOverrides();
+  Future<void> savePlanDay(PlanDay day);
+  Future<void> saveDayOverride(DayOverride day);
+  Future<void> clearDayOverride(String date);
+  Future<DaySchedule?> scheduleForDate(String planId, String date);
   Future<void> close();
 }
 
@@ -166,6 +172,118 @@ class LocalRecordStore implements RecordStore {
 
   /// Scheduled collections will use JSON arrays of stable IDs, never labels.
   static String encodeIds(Iterable<String> ids) => jsonEncode(ids.toList());
+
+  DaySchedule _schedule(Map<String, Object?> row) => DaySchedule(
+    kind: DayKind.values.byName(row['kind'] as String),
+    time: row['time_slot_id'] == null
+        ? null
+        : TrainingTime.values.singleWhere(
+            (time) => time.id == row['time_slot_id'],
+          ),
+    bodyParts: (jsonDecode(row['body_part_ids'] as String) as List)
+        .map((id) => BodyPart.values.singleWhere((part) => part.id == id))
+        .toList(),
+    exerciseIds: (jsonDecode(row['exercise_ids'] as String) as List)
+        .cast<String>(),
+  );
+
+  Map<String, Object?> _scheduleRow(DaySchedule schedule) => {
+    'kind': schedule.kind.name,
+    'time_slot_id': schedule.time?.id,
+    'body_part_ids': encodeIds(schedule.bodyParts.map((part) => part.id)),
+    'exercise_ids': encodeIds(schedule.exerciseIds),
+  };
+
+  @override
+  Future<List<PlanDay>> planDays(String planId) async {
+    final rows = await _database.query(
+      'plan_days',
+      where: 'plan_id = ?',
+      whereArgs: [planId],
+      orderBy: 'weekday',
+    );
+    return rows
+        .map(
+          (row) => PlanDay(
+            planId: planId,
+            weekday: row['weekday'] as int,
+            schedule: _schedule(row),
+          ),
+        )
+        .toList();
+  }
+
+  @override
+  Future<List<DayOverride>> dayOverrides() async {
+    final rows = await _database.query('day_overrides', orderBy: 'local_date');
+    return rows
+        .map(
+          (row) => DayOverride(
+            date: row['local_date'] as String,
+            schedule: _schedule(row),
+          ),
+        )
+        .toList();
+  }
+
+  @override
+  Future<void> savePlanDay(PlanDay day) async {
+    validateSchedule(day.schedule);
+    if (day.weekday < 1 || day.weekday > 7) {
+      throw ArgumentError('Invalid weekday');
+    }
+    await _database.transaction((txn) async {
+      await _requirePlan(txn, day.planId);
+      await txn.insert('plan_days', {
+        'plan_id': day.planId,
+        'weekday': day.weekday,
+        ..._scheduleRow(day.schedule),
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+    });
+  }
+
+  @override
+  Future<void> saveDayOverride(DayOverride day) async {
+    validatedLocalDate(day.date);
+    validateSchedule(day.schedule);
+    await _database.transaction((txn) async {
+      await txn.insert('day_overrides', {
+        'local_date': day.date,
+        ..._scheduleRow(day.schedule),
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+    });
+  }
+
+  @override
+  Future<void> clearDayOverride(String date) async {
+    validatedLocalDate(date);
+    await _database.transaction((txn) async {
+      await txn.delete(
+        'day_overrides',
+        where: 'local_date = ?',
+        whereArgs: [date],
+      );
+    });
+  }
+
+  @override
+  Future<DaySchedule?> scheduleForDate(String planId, String date) async {
+    final weekday = validatedLocalDate(date).weekday;
+    return _database.transaction((txn) async {
+      final overrides = await txn.query(
+        'day_overrides',
+        where: 'local_date = ?',
+        whereArgs: [date],
+      );
+      if (overrides.isNotEmpty) return _schedule(overrides.single);
+      final rows = await txn.query(
+        'plan_days',
+        where: 'plan_id = ? AND weekday = ?',
+        whereArgs: [planId, weekday],
+      );
+      return rows.isEmpty ? null : _schedule(rows.single);
+    });
+  }
 
   Future<List<TrainingPlan>> _plans(DatabaseExecutor db) async {
     final rows = await db.query('training_plans', orderBy: 'rowid ASC');

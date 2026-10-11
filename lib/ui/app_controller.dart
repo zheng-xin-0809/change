@@ -31,6 +31,16 @@ class AppController extends ChangeNotifier {
   TrainingPlan? get activePlan =>
       _plans.where((plan) => plan.active).firstOrNull;
   bool savingPlan = false;
+  final Map<String, List<PlanDay>> _weekly = {};
+  final Map<String, DaySchedule> _overrides = {};
+  bool savingSchedule = false;
+  DaySchedule? weeklySchedule(int weekday) => _weekly[activePlan?.id]
+      ?.where((day) => day.weekday == weekday)
+      .firstOrNull
+      ?.schedule;
+  bool hasOverride(String date) => _overrides.containsKey(date);
+  DaySchedule? scheduleForDate(String date) =>
+      _overrides[date] ?? weeklySchedule(validatedLocalDate(date).weekday);
 
   Locale? get locale => switch (languageMode) {
     LanguageMode.system => null,
@@ -49,6 +59,14 @@ class AppController extends ChangeNotifier {
       await records.initialize();
       latest = await records.latestWeight();
       _plans = await records.plans();
+      _weekly.clear();
+      for (final plan in _plans) {
+        _weekly[plan.id] = await records.planDays(plan.id);
+      }
+      _overrides.clear();
+      for (final day in await records.dayOverrides()) {
+        _overrides[day.date] = day.schedule;
+      }
       ready = true;
     } catch (_) {
       startupFailed = true;
@@ -96,7 +114,9 @@ class AppController extends ChangeNotifier {
   Future<void> _changePlans(
     Future<List<TrainingPlan>> Function() operation,
   ) async {
-    if (savingPlan) throw StateError('Plan operation already in progress');
+    if (savingPlan || savingSchedule) {
+      throw StateError('Plan operation already in progress');
+    }
     savingPlan = true;
     notifyListeners();
     try {
@@ -115,4 +135,47 @@ class AppController extends ChangeNotifier {
       _changePlans(() => records.activatePlan(id));
   Future<void> deletePlan(String id) =>
       _changePlans(() => records.deletePlan(id));
+
+  Future<void> _changeSchedule(Future<void> Function() operation) async {
+    if (savingSchedule || savingPlan) {
+      throw StateError('Schedule operation already in progress');
+    }
+    savingSchedule = true;
+    notifyListeners();
+    try {
+      await operation();
+    } finally {
+      savingSchedule = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> saveWeeklySchedule(int weekday, DaySchedule schedule) =>
+      _changeSchedule(() async {
+        final plan = activePlan;
+        if (plan == null) throw StateError('No active plan');
+        final day = PlanDay(
+          planId: plan.id,
+          weekday: weekday,
+          schedule: schedule,
+        );
+        await records.savePlanDay(day);
+        _weekly[plan.id] = [
+          ...?_weekly[plan.id]?.where((item) => item.weekday != weekday),
+          day,
+        ];
+      });
+
+  Future<void> saveDateSchedule(String date, DaySchedule schedule) =>
+      _changeSchedule(() async {
+        await records.saveDayOverride(
+          DayOverride(date: date, schedule: schedule),
+        );
+        _overrides[date] = schedule;
+      });
+
+  Future<void> restoreDateSchedule(String date) => _changeSchedule(() async {
+    await records.clearDayOverride(date);
+    _overrides.remove(date);
+  });
 }

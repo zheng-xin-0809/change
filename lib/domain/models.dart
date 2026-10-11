@@ -104,6 +104,33 @@ class DaySchedule {
   final List<String> exerciseIds;
 }
 
+/// Reject ambiguous/incomplete records before they reach either storage or UI.
+void validateSchedule(DaySchedule schedule) {
+  if (schedule.kind == DayKind.training) {
+    if (schedule.time == null || schedule.bodyParts.isEmpty) {
+      throw ArgumentError('Training requires a time and body parts');
+    }
+  } else if (schedule.time != null ||
+      schedule.bodyParts.isNotEmpty ||
+      schedule.exerciseIds.isNotEmpty) {
+    throw ArgumentError('Rest cannot contain training details');
+  }
+  if (schedule.bodyParts.toSet().length != schedule.bodyParts.length ||
+      schedule.exerciseIds.toSet().length != schedule.exerciseIds.length) {
+    throw ArgumentError('Duplicate schedule IDs');
+  }
+}
+
+DateTime validatedLocalDate(String value) {
+  final date = DateTime.tryParse(value);
+  if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(value) ||
+      date == null ||
+      localDateKey(date) != value) {
+    throw ArgumentError('Expected a valid local date YYYY-MM-DD');
+  }
+  return date;
+}
+
 class PlanDay {
   const PlanDay({
     required this.planId,

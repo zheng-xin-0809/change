@@ -82,6 +82,11 @@ void main() {
     });
   }
 
+  Future<void> reveal(WidgetTester tester, Finder finder) async {
+    await tester.ensureVisible(finder);
+    await tester.pumpAndSettle();
+  }
+
   testWidgets(
     'five pages navigate; Chinese follows Android; captures host UI',
     (tester) async {
@@ -92,7 +97,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('nav_1')));
       await tester.pumpAndSettle();
       expect(find.text('还没有训练计划'), findsOneWidget);
-      expect(find.text('早饭后'), findsOneWidget);
+      expect(find.text('创建计划'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('nav_2')));
       await tester.pumpAndSettle();
       expect(find.text('早饭'), findsOneWidget);
@@ -295,6 +300,141 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'weekly editing validates training, saves rest and retries failed writes',
+    (tester) async {
+      final records = MemoryRecordStore();
+      final key = GlobalKey();
+      final controller = await start(tester, records: records, imageKey: key);
+      await controller.createPlan('每周训练');
+      await tester.tap(find.byKey(const ValueKey('nav_1')));
+      await tester.pumpAndSettle();
+      await reveal(tester, find.byKey(const ValueKey('weekday_1')));
+      await tester.tap(find.byKey(const ValueKey('weekday_1')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('kind_training')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('save_schedule')));
+      await tester.pumpAndSettle();
+      expect(find.text('请选择至少一个训练部位。'), findsOneWidget);
+      expect(controller.weeklySchedule(1), isNull);
+      await reveal(tester, find.byKey(const ValueKey('part_back')));
+      await tester.tap(find.byKey(const ValueKey('part_back')));
+      await reveal(tester, find.byKey(const ValueKey('time_before_lunch')));
+      await tester.tap(find.byKey(const ValueKey('time_before_lunch')));
+      await tester.pumpAndSettle();
+      await snapshot(tester, key, 'schedule_dialog_zh');
+      records.failSave = true;
+      await tester.tap(find.byKey(const ValueKey('save_schedule')));
+      await tester.pumpAndSettle();
+      expect(find.text('保存失败，请重试。原有记录保留。'), findsOneWidget);
+      expect(controller.weeklySchedule(1), isNull);
+      records.failSave = false;
+      await tester.tap(find.byKey(const ValueKey('save_schedule')));
+      await tester.pumpAndSettle();
+      expect(controller.weeklySchedule(1)!.time, TrainingTime.beforeLunch);
+      expect(controller.weeklySchedule(1)!.bodyParts, [BodyPart.back]);
+      await snapshot(tester, key, 'weekly_zh');
+      await tester.tap(find.byKey(const ValueKey('weekday_1')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('kind_rest')));
+      await tester.tap(find.byKey(const ValueKey('save_schedule')));
+      await tester.pumpAndSettle();
+      expect(controller.weeklySchedule(1)!.kind, DayKind.rest);
+      expect(controller.weeklySchedule(1)!.time, isNull);
+      expect(controller.weeklySchedule(1)!.bodyParts, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  for (final language in ['zh', 'en']) {
+    testWidgets(
+      '$language date overrides restore weekly schedules and fit large text',
+      (tester) async {
+        final key = GlobalKey();
+        final records = MemoryRecordStore();
+        final controller = await start(
+          tester,
+          records: records,
+          system: Locale(language),
+          scale: 1.5,
+          size: const Size(360, 800),
+          imageKey: key,
+        );
+        await controller.createPlan('力量 Plan');
+        final firstId = controller.activePlan!.id;
+        final today = localDateKey(DateTime.now());
+        final weekday = DateTime.now().weekday;
+        const training = DaySchedule(
+          kind: DayKind.training,
+          time: TrainingTime.beforeDinner,
+          bodyParts: [BodyPart.chest, BodyPart.upperArms],
+        );
+        await controller.saveWeeklySchedule(weekday, training);
+        await tester.tap(find.byKey(const ValueKey('nav_1')));
+        await tester.pumpAndSettle();
+        await reveal(tester, find.byKey(ValueKey('weekday_$weekday')));
+        await snapshot(tester, key, 'weekly_${language}_large');
+        await tester.tap(find.byKey(ValueKey('weekday_$weekday')));
+        await tester.pumpAndSettle();
+        await snapshot(tester, key, 'schedule_dialog_${language}_large');
+        await reveal(tester, find.byKey(const ValueKey('part_waist')));
+        await tester.tap(find.byKey(const ValueKey('part_waist')));
+        await tester.tap(find.byKey(const ValueKey('cancel_schedule')));
+        await tester.pumpAndSettle();
+        expect(
+          controller.weeklySchedule(weekday)!.bodyParts,
+          training.bodyParts,
+        );
+        await tester.tap(find.byKey(const ValueKey('nav_3')));
+        await tester.pumpAndSettle();
+        await reveal(tester, find.byKey(const ValueKey('edit_date_schedule')));
+        await tester.tap(find.byKey(const ValueKey('edit_date_schedule')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('kind_rest')));
+        await tester.tap(find.byKey(const ValueKey('save_schedule')));
+        await tester.pumpAndSettle();
+        expect(controller.scheduleForDate(today)!.kind, DayKind.rest);
+        expect(controller.weeklySchedule(weekday)!.kind, DayKind.training);
+        await reveal(tester, find.byKey(const ValueKey('restore_schedule')));
+        await snapshot(tester, key, 'date_override_${language}_large');
+        final restarted = AppController(
+          languageStore: MemoryLanguageStore(),
+          accentStore: MemoryAccentStore(),
+          records: records,
+        );
+        await restarted.initialize();
+        expect(
+          restarted.weeklySchedule(weekday)!.time,
+          TrainingTime.beforeDinner,
+        );
+        expect(restarted.hasOverride(today), isTrue);
+        restarted.dispose();
+        await controller.createPlan('Other');
+        await controller.activatePlan(controller.plans.last.id);
+        expect(controller.weeklySchedule(weekday), isNull);
+        expect(controller.scheduleForDate(today)!.kind, DayKind.rest);
+        await controller.activatePlan(firstId);
+        records.failSave = true;
+        await expectLater(
+          controller.restoreDateSchedule(today),
+          throwsStateError,
+        );
+        expect(controller.hasOverride(today), isTrue);
+        records.failSave = false;
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('restore_schedule')));
+        await tester.pumpAndSettle();
+        expect(controller.hasOverride(today), isFalse);
+        expect(
+          controller.scheduleForDate(today)!.time,
+          TrainingTime.beforeDinner,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 
   testWidgets('accent hex edits preview, save and persist locally', (
     tester,

@@ -37,6 +37,38 @@ class MemoryRecordStore implements RecordStore {
   bool failPlans = false;
   bool failSave = false;
   bool failInitialize = false;
+  final Map<String, PlanDay> days = {};
+  final Map<String, DayOverride> overrides = {};
+  @override
+  Future<List<PlanDay>> planDays(String planId) async =>
+      days.values.where((day) => day.planId == planId).toList();
+  @override
+  Future<List<DayOverride>> dayOverrides() async => overrides.values.toList();
+  @override
+  Future<void> savePlanDay(PlanDay day) async {
+    if (failSave) throw StateError('Storage write failed');
+    validateSchedule(day.schedule);
+    days['${day.planId}_${day.weekday}'] = day;
+  }
+
+  @override
+  Future<void> saveDayOverride(DayOverride day) async {
+    if (failSave) throw StateError('Storage write failed');
+    validatedLocalDate(day.date);
+    validateSchedule(day.schedule);
+    overrides[day.date] = day;
+  }
+
+  @override
+  Future<void> clearDayOverride(String date) async {
+    if (failSave) throw StateError('Storage write failed');
+    overrides.remove(date);
+  }
+
+  @override
+  Future<DaySchedule?> scheduleForDate(String planId, String date) async =>
+      overrides[date]?.schedule ??
+      days['${planId}_${validatedLocalDate(date).weekday}']?.schedule;
   @override
   Future<void> initialize() async {
     if (failInitialize) throw StateError('Unavailable storage');
@@ -106,6 +138,7 @@ class MemoryRecordStore implements RecordStore {
   Future<List<TrainingPlan>> deletePlan(String id) async {
     _checkPlanWrite();
     savedPlans.removeWhere((plan) => plan.id == id);
+    days.removeWhere((key, day) => day.planId == id);
     if (savedPlans.isNotEmpty && !savedPlans.any((plan) => plan.active)) {
       final first = savedPlans.first;
       savedPlans[0] = TrainingPlan(

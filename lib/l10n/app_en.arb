@@ -21,7 +21,7 @@
   "openPlans": "View training plans",
   "openDiet": "Record today’s weight",
   "foundationTitle": "Start with a record",
-  "foundationBody": "Start with your weight. Training schedules and meal records will arrive in the next steps.",
+  "foundationBody": "Track your weight and plan your week. Meal records come in a later step.",
   "noPlansTitle": "No training plans yet",
   "noPlansBody": "Create your first training plan.",
   "createPlan": "Create plan",
@@ -35,11 +35,23 @@
   "plansHelp": "The first plan becomes your current plan.",
   "planScheduleLater": "Weekly schedules are not available yet.",
   "deletePlanBody": "Delete “{name}” and its weekly schedule? Your weight and check-in history stay saved. If this is your current plan, the oldest remaining plan becomes current.",
-  "@deletePlanBody": {"placeholders": {"name": {"type": "String"}}},
+  "@deletePlanBody": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "planSaved": "Plan saved",
   "planDeleted": "Plan deleted",
   "planActivated": "Current plan: {name}",
-  "@planActivated": {"placeholders": {"name": {"type": "String"}}},
+  "@planActivated": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "planChangeFailed": "Could not update plans. Please try again. Existing plans are preserved.",
   "planSaving": "Saving plan",
   "trainingSlots": "Training times",
@@ -124,5 +136,28 @@
         "type": "String"
       }
     }
-  }
+  },
+  "weeklyTitle": "Weekly schedule",
+  "weeklyHelp": "Edit the current plan’s seven days. They repeat each week. Unset days are not rest days.",
+  "weekdayMonday": "Monday",
+  "weekdayTuesday": "Tuesday",
+  "weekdayWednesday": "Wednesday",
+  "weekdayThursday": "Thursday",
+  "weekdayFriday": "Friday",
+  "weekdaySaturday": "Saturday",
+  "weekdaySunday": "Sunday",
+  "scheduleUnset": "No schedule set",
+  "editSchedule": "Edit schedule",
+  "dayKindTitle": "Day type",
+  "schedulePartsRequired": "Choose at least one body part.",
+  "scheduleSaved": "Schedule saved",
+  "dateScheduleTitle": "Schedule for this date",
+  "dateOverrideHelp": "Changes apply only to this date. They stay in place when you switch plans.",
+  "dateOverrideLabel": "Custom schedule for this date",
+  "weeklySource": "From the current plan’s weekly schedule",
+  "editDateSchedule": "Edit this date",
+  "restoreWeekly": "Restore weekly schedule",
+  "scheduleRestored": "Weekly schedule restored",
+  "noActiveSchedule": "Create or select a current plan to view its weekly schedule.",
+  "weeklyEditHelp": "This weekday repeats every week. Existing changes for specific dates stay in place."
 }

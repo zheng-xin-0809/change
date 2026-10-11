@@ -8,6 +8,7 @@ import 'labels.dart';
 import 'weight_dialog.dart';
 import 'accent_color_editor.dart';
 import 'plan_dialog.dart';
+import 'schedule_dialog.dart';
 
 class AppShell extends StatefulWidget {
   const AppShell({super.key, required this.controller});
@@ -47,7 +48,7 @@ class _AppShellState extends State<AppShell> {
       0 => HomePage(controller: widget.controller, onNavigate: _go),
       1 => PlansPage(controller: widget.controller),
       2 => DietPage(controller: widget.controller),
-      3 => const CalendarPage(),
+      3 => CalendarPage(controller: widget.controller),
       _ => SettingsPage(controller: widget.controller),
     };
     return PopScope(
@@ -246,6 +247,13 @@ class HomePage extends StatelessWidget {
                   key: const ValueKey('home_active_plan'),
                   style: Theme.of(context).textTheme.titleLarge,
                 ),
+                const SizedBox(height: 12),
+                Text(
+                  scheduleLabel(
+                    l,
+                    controller.scheduleForDate(localDateKey(DateTime.now())),
+                  ),
+                ),
               ],
             ),
           ),
@@ -295,7 +303,9 @@ class PlansPage extends StatelessWidget {
       children: [
         FilledButton.icon(
           key: const ValueKey('create_plan'),
-          onPressed: controller.savingPlan ? null : () => _edit(context),
+          onPressed: controller.savingPlan || controller.savingSchedule
+              ? null
+              : () => _edit(context),
           icon: const Icon(Icons.add),
           label: Text(l.createPlan),
         ),
@@ -336,14 +346,16 @@ class PlansPage extends StatelessWidget {
                     if (!plan.active)
                       OutlinedButton(
                         key: ValueKey('activate_${plan.id}'),
-                        onPressed: controller.savingPlan
+                        onPressed:
+                            controller.savingPlan || controller.savingSchedule
                             ? null
                             : () => _activate(context, plan),
                         child: Text(l.usePlan),
                       ),
                     IconButton(
                       key: ValueKey('rename_${plan.id}'),
-                      onPressed: controller.savingPlan
+                      onPressed:
+                          controller.savingPlan || controller.savingSchedule
                           ? null
                           : () => _edit(context, plan: plan),
                       tooltip: l.renamePlan,
@@ -352,7 +364,8 @@ class PlansPage extends StatelessWidget {
                     IconButton(
                       key: ValueKey('delete_${plan.id}'),
                       color: Theme.of(context).colorScheme.error,
-                      onPressed: controller.savingPlan
+                      onPressed:
+                          controller.savingPlan || controller.savingSchedule
                           ? null
                           : () => _edit(context, plan: plan, deleting: true),
                       tooltip: l.deletePlan,
@@ -363,28 +376,43 @@ class PlansPage extends StatelessWidget {
               ],
             ),
           ),
-        SectionCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                l.trainingSlots,
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
-              const SizedBox(height: 12),
-              Text(l.planScheduleLater),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final time in TrainingTime.values)
-                    Chip(label: Text(timeLabel(l, time))),
-                ],
-              ),
-            ],
+        if (controller.activePlan != null)
+          SectionCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  l.weeklyTitle,
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+                const SizedBox(height: 12),
+                Text(l.weeklyHelp),
+                const SizedBox(height: 12),
+                for (var weekday = 1; weekday <= 7; weekday++)
+                  ListTile(
+                    key: ValueKey('weekday_$weekday'),
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(weekdayLabel(l, weekday)),
+                    subtitle: Text(
+                      scheduleLabel(l, controller.weeklySchedule(weekday)),
+                    ),
+                    trailing: const Icon(Icons.edit_outlined),
+                    onTap: controller.savingPlan || controller.savingSchedule
+                        ? null
+                        : () => showDialog<void>(
+                            context: context,
+                            barrierDismissible: false,
+                            builder: (_) => ScheduleDialog(
+                              controller: controller,
+                              title: weekdayLabel(l, weekday),
+                              weekday: weekday,
+                              initial: controller.weeklySchedule(weekday),
+                            ),
+                          ),
+                  ),
+              ],
+            ),
           ),
-        ),
         InfoCard(
           icon: Icons.menu_book_outlined,
           title: l.bodyPartsTitle,
@@ -497,16 +525,36 @@ class DietPage extends StatelessWidget {
 }
 
 class CalendarPage extends StatefulWidget {
-  const CalendarPage({super.key});
+  const CalendarPage({super.key, required this.controller});
+  final AppController controller;
   @override
   State<CalendarPage> createState() => _CalendarPageState();
 }
 
 class _CalendarPageState extends State<CalendarPage> {
   DateTime _selected = DateTime.now();
+  Future<void> _restore(String date) async {
+    try {
+      await widget.controller.restoreDateSchedule(date);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context).scheduleRestored)),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context).saveFailed)),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
+    final controller = widget.controller;
+    final date = localDateKey(_selected);
+    final overridden = controller.hasOverride(date);
+    final schedule = controller.scheduleForDate(date);
     return PageList(
       children: [
         SectionCard(
@@ -518,10 +566,59 @@ class _CalendarPageState extends State<CalendarPage> {
             onDateChanged: (date) => setState(() => _selected = date),
           ),
         ),
-        InfoCard(
-          icon: Icons.event_available_outlined,
-          title: dateLabel(context, _selected),
-          body: l.noCheckIns,
+        SectionCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                dateLabel(context, _selected),
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              const SizedBox(height: 12),
+              Text(
+                l.dateScheduleTitle,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 8),
+              Text(scheduleLabel(l, schedule)),
+              const SizedBox(height: 8),
+              Text(
+                overridden
+                    ? l.dateOverrideLabel
+                    : controller.activePlan == null
+                    ? l.noActiveSchedule
+                    : l.weeklySource,
+              ),
+              const SizedBox(height: 16),
+              Text(l.dateOverrideHelp),
+              const SizedBox(height: 12),
+              FilledButton.icon(
+                key: const ValueKey('edit_date_schedule'),
+                onPressed: controller.savingPlan || controller.savingSchedule
+                    ? null
+                    : () => showDialog<void>(
+                        context: context,
+                        barrierDismissible: false,
+                        builder: (_) => ScheduleDialog(
+                          controller: controller,
+                          title: dateLabel(context, _selected),
+                          date: date,
+                          initial: schedule,
+                        ),
+                      ),
+                icon: const Icon(Icons.edit_outlined),
+                label: Text(l.editDateSchedule),
+              ),
+              if (overridden)
+                TextButton(
+                  key: const ValueKey('restore_schedule'),
+                  onPressed: controller.savingPlan || controller.savingSchedule
+                      ? null
+                      : () => _restore(date),
+                  child: Text(l.restoreWeekly),
+                ),
+            ],
+          ),
         ),
         Text(l.calendarBody, style: Theme.of(context).textTheme.bodyLarge),
       ],

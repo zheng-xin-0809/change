@@ -207,4 +207,164 @@ void main() {
       expect((await store.plans()).where((p) => p.active).single.id, first.id);
     },
   );
+
+  test(
+    'seven-day schedules repeat across weeks, overrides survive reopening',
+    () async {
+      final id = (await store.createPlan('Week')).single.id;
+      const training = DaySchedule(
+        kind: DayKind.training,
+        time: TrainingTime.beforeDinner,
+        bodyParts: [BodyPart.chest, BodyPart.upperArms],
+      );
+      const rest = DaySchedule(kind: DayKind.rest);
+      for (var weekday = 1; weekday <= 7; weekday++) {
+        await store.savePlanDay(
+          PlanDay(
+            planId: id,
+            weekday: weekday,
+            schedule: weekday.isOdd ? training : rest,
+          ),
+        );
+      }
+      expect(await store.planDays(id), hasLength(7));
+      for (var offset = 0; offset < 14; offset++) {
+        final date = localDateKey(
+          DateTime(2026, 10, 12).add(Duration(days: offset)),
+        );
+        final schedule = (await store.scheduleForDate(id, date))!;
+        expect(
+          schedule.kind,
+          (offset % 7 + 1).isOdd ? DayKind.training : DayKind.rest,
+        );
+      }
+      await store.saveDayOverride(
+        const DayOverride(date: '2026-10-12', schedule: rest),
+      );
+      expect(
+        (await store.scheduleForDate(id, '2026-10-12'))!.kind,
+        DayKind.rest,
+      );
+      expect(
+        (await store.scheduleForDate(id, '2026-10-19'))!.kind,
+        DayKind.training,
+      );
+      await store.close();
+      store = createStore();
+      await store.initialize();
+      expect(await store.planDays(id), hasLength(7));
+      expect((await store.dayOverrides()).single.date, '2026-10-12');
+      await store.clearDayOverride('2026-10-12');
+      final restored = (await store.scheduleForDate(id, '2026-10-12'))!;
+      expect(restored.time, TrainingTime.beforeDinner);
+      expect(restored.bodyParts, [BodyPart.chest, BodyPart.upperArms]);
+      final db = await databaseFactoryFfi.openDatabase(path);
+      expect(
+        (await db.query(
+          'plan_days',
+          where: 'weekday = 1',
+        )).single['body_part_ids'],
+        '["chest","upper_arms"]',
+      );
+      final second = (await store.createPlan('Other')).last.id;
+      expect(await store.scheduleForDate(second, '2026-10-12'), isNull);
+      await store.saveDayOverride(
+        const DayOverride(date: '2026-10-12', schedule: rest),
+      );
+      expect(
+        (await store.scheduleForDate(second, '2026-10-12'))!.kind,
+        DayKind.rest,
+      );
+      await store.deletePlan(id);
+      expect(await store.planDays(id), isEmpty);
+      expect(await store.dayOverrides(), hasLength(1));
+    },
+  );
+
+  test(
+    'schedule validation and failed writes preserve existing arrangements',
+    () async {
+      final id = (await store.createPlan('Week')).single.id;
+      const rest = DaySchedule(kind: DayKind.rest);
+      await store.savePlanDay(PlanDay(planId: id, weekday: 1, schedule: rest));
+      for (final invalid in [
+        const DaySchedule(kind: DayKind.training),
+        const DaySchedule(
+          kind: DayKind.training,
+          time: TrainingTime.beforeLunch,
+        ),
+        const DaySchedule(kind: DayKind.training, bodyParts: [BodyPart.chest]),
+        const DaySchedule(kind: DayKind.rest, time: TrainingTime.beforeLunch),
+        const DaySchedule(kind: DayKind.rest, bodyParts: [BodyPart.chest]),
+        const DaySchedule(kind: DayKind.rest, exerciseIds: ['x']),
+      ]) {
+        await expectLater(
+          store.savePlanDay(PlanDay(planId: id, weekday: 1, schedule: invalid)),
+          throwsArgumentError,
+        );
+        await expectLater(
+          store.saveDayOverride(
+            DayOverride(date: '2026-10-12', schedule: invalid),
+          ),
+          throwsArgumentError,
+        );
+      }
+      for (final date in ['2026-02-30', '2026-1-1', '2026-10-12T00:00:00Z']) {
+        await expectLater(
+          store.saveDayOverride(DayOverride(date: date, schedule: rest)),
+          throwsArgumentError,
+        );
+        await expectLater(store.clearDayOverride(date), throwsArgumentError);
+      }
+      for (final weekday in [0, 8]) {
+        await expectLater(
+          store.savePlanDay(
+            PlanDay(planId: id, weekday: weekday, schedule: rest),
+          ),
+          throwsArgumentError,
+        );
+      }
+      await expectLater(
+        store.savePlanDay(
+          const PlanDay(planId: 'missing', weekday: 1, schedule: rest),
+        ),
+        throwsStateError,
+      );
+      final db = await databaseFactoryFfi.openDatabase(path);
+      await db.execute(
+        "CREATE TRIGGER fail_schedule BEFORE INSERT ON plan_days BEGIN SELECT RAISE(ABORT, 'test failure'); END",
+      );
+      const training = DaySchedule(
+        kind: DayKind.training,
+        time: TrainingTime.afterDinner,
+        bodyParts: [BodyPart.back],
+      );
+      await expectLater(
+        store.savePlanDay(PlanDay(planId: id, weekday: 1, schedule: training)),
+        throwsA(isA<DatabaseException>()),
+      );
+      expect((await store.planDays(id)).single.schedule.kind, DayKind.rest);
+      await store.saveDayOverride(
+        const DayOverride(date: '2026-10-12', schedule: rest),
+      );
+      await db.execute(
+        "CREATE TRIGGER fail_override BEFORE INSERT ON day_overrides BEGIN SELECT RAISE(ABORT, 'test failure'); END",
+      );
+      await expectLater(
+        store.saveDayOverride(
+          const DayOverride(date: '2026-10-12', schedule: training),
+        ),
+        throwsA(isA<DatabaseException>()),
+      );
+      expect((await store.dayOverrides()).single.schedule.kind, DayKind.rest);
+      await db.execute(
+        "CREATE TRIGGER fail_clear BEFORE DELETE ON day_overrides BEGIN SELECT RAISE(ABORT, 'test failure'); END",
+      );
+      await expectLater(
+        store.clearDayOverride('2026-10-12'),
+        throwsA(isA<DatabaseException>()),
+      );
+      expect(await store.dayOverrides(), hasLength(1));
+    },
+  );
 }

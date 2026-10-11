@@ -48,4 +48,21 @@
 python tools/dev.py integration -d 设备ID
 ```
 
-每周训练安排、单日覆盖、实际打卡、餐食记录、背景和拍照不属于本阶段；当前界面明确说明后续实现。没有导入动作数据或媒体，没有加入减脂公式。
+每周训练安排和单日修改已在 2026-10-11 小步实现。实际打卡、餐食记录、背景和拍照仍属于后续阶段。没有导入动作数据或媒体，没有加入减脂公式。
+
+## 每周安排与单日修改（2026-10-11）
+
+- 每个计划保存独立七天模板；训练需选择四个时段之一和至少一个部位，休息日没有训练详情；未设置日期不自动算休息。
+- 日期修改优先于当前周模板，切换/删除计划后保留；恢复每周安排会清除单日修改。首页显示今天的安排。
+- 沿用预留 schema version 1 表，无数据库升级；周模板和日期修改分别使用 plan_days / day_overrides，固定 ID 存储，显示名来自中英文 ARB。
+- 格式化、本地化生成通过；flutter analyze：No issues found；flutter test：22 项全部通过。
+- 新增测试验证七天/跨周读取、覆盖优先级、模板不受影响、恢复、重启保留、计划切换与删除、训练必填、休息约束、日期格式、事务写入/删除失败保留旧记录，以及中英文 360px / 150% 字号。
+- 已查看 build/qa 中 weekly_zh_large、weekly_en_large、schedule_dialog_zh_large、schedule_dialog_en_large、date_override_zh_large、date_override_en_large 截图。它们是电脑 Widget 测试渲染；编辑内容可滚动，保存和取消固定可见，未见溢出。
+- Android 插件集成测试已补充周模板与日期覆盖重建恢复断言，但 devices 仍没有 Android 设备，尚未执行真实 Android 集成/USB/飞行模式验收。
+- flutter build apk --debug：成功，94.4 秒；183,700,656 字节。
+- APK：build/app/outputs/flutter-apk/app-debug.apk。
+- SHA256：72755A0A6AE026AA00A927DF98280A1767E63F89EBF08F9A8539342FC9F0B38F。
+- 构建出现 SDK XML v3/v4 工具版本警告，未阻止生成 APK；真实设备运行仍待验收。
+- 未加入减脂公式，未导入动作数据和图片；打卡留到下一小步。
+
+手机验收操作见 README 的“每周安排与单日修改：本次验收”。覆盖安装旧版本后，重点检查周模板跨周重复、单日修改不影响模板、恢复和强行停止后的本地恢复。
