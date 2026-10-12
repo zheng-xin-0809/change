@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:table_calendar/table_calendar.dart';
 import 'package:fit_notes/domain/models.dart';
 import 'package:fit_notes/domain/accent_color.dart';
 import 'package:fit_notes/services/calculation_service.dart';
@@ -41,6 +42,7 @@ void main() {
     double scale = 1,
     Size size = const Size(390, 844),
     GlobalKey? imageKey,
+    DateTime Function()? now,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -56,6 +58,7 @@ void main() {
       languageStore: languages ?? MemoryLanguageStore(),
       accentStore: accents ?? MemoryAccentStore(),
       records: records ?? MemoryRecordStore(),
+      now: now,
     );
     await controller.initialize();
     await tester.pumpWidget(
@@ -83,6 +86,17 @@ void main() {
   }
 
   Future<void> reveal(WidgetTester tester, Finder finder) async {
+    if (finder.evaluate().isEmpty) {
+      final scrollable = find
+          .descendant(
+            of: find.byType(ListView).first,
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      tester.state<ScrollableState>(scrollable).position.jumpTo(0);
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(finder, 250, scrollable: scrollable);
+    }
     await tester.ensureVisible(finder);
     await tester.pumpAndSettle();
   }
@@ -105,7 +119,7 @@ void main() {
       await snapshot(tester, key, 'diet_zh');
       await tester.tap(find.byKey(const ValueKey('nav_3')));
       await tester.pumpAndSettle();
-      expect(find.byType(CalendarDatePicker), findsOneWidget);
+      expect(find.byType(TableCalendar<CheckIn>), findsOneWidget);
       await snapshot(tester, key, 'calendar_zh');
       await tester.tap(find.byKey(const ValueKey('nav_4')));
       await tester.pumpAndSettle();
@@ -479,6 +493,160 @@ void main() {
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
   });
+
+  testWidgets('training and rest check-ins keep immutable snapshots', (
+    tester,
+  ) async {
+    final records = MemoryRecordStore();
+    final clock = DateTime(2026, 10, 12, 9);
+    final controller = await start(tester, records: records, now: () => clock);
+    await controller.createPlan('每日计划');
+    const training = DaySchedule(
+      kind: DayKind.training,
+      time: TrainingTime.afterBreakfast,
+      bodyParts: [BodyPart.chest],
+    );
+    const rest = DaySchedule(kind: DayKind.rest);
+    await controller.saveWeeklySchedule(clock.weekday, training);
+    await tester.tap(find.byKey(const ValueKey('nav_3')));
+    await tester.pumpAndSettle();
+    await reveal(tester, find.byKey(const ValueKey('complete_checkin')));
+    await tester.tap(find.byKey(const ValueKey('complete_checkin')));
+    await tester.pumpAndSettle();
+    expect(controller.checkInFor('2026-10-12')!.kind, DayKind.training);
+    expect(
+      tester.widget<Text>(find.byKey(const ValueKey('selected_checkin'))).data,
+      contains('胸'),
+    );
+    await reveal(tester, find.byType(TableCalendar<CheckIn>));
+    expect(
+      find.byKey(const ValueKey('checkin_marker_2026-10-12')),
+      findsOneWidget,
+    );
+
+    await controller.saveDateSchedule('2026-10-12', rest);
+    await tester.pumpAndSettle();
+    expect(controller.checkInFor('2026-10-12')!.bodyParts, [BodyPart.chest]);
+    await reveal(tester, find.byKey(const ValueKey('remove_checkin')));
+    await tester.tap(find.byKey(const ValueKey('remove_checkin')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('confirm_remove_checkin')));
+    await tester.pumpAndSettle();
+    expect(controller.checkInFor('2026-10-12'), isNull);
+    await reveal(tester, find.byKey(const ValueKey('complete_checkin')));
+    await tester.tap(find.byKey(const ValueKey('complete_checkin')));
+    await tester.pumpAndSettle();
+    expect(controller.checkInFor('2026-10-12')!.kind, DayKind.rest);
+    expect(
+      tester.widget<Text>(find.byKey(const ValueKey('selected_checkin'))).data,
+      '已记录休息',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('future and unset dates cannot be checked in', (tester) async {
+    final clock = DateTime(2026, 10, 12, 9);
+    final controller = await start(tester, now: () => clock);
+    await expectLater(
+      controller.completeDate('2026-10-13'),
+      throwsA(isA<ArgumentError>()),
+    );
+    await expectLater(
+      controller.completeDate('2026-10-12'),
+      throwsA(isA<StateError>()),
+    );
+    await tester.tap(find.byKey(const ValueKey('nav_3')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('complete_checkin')), findsNothing);
+    final calendar = tester.widget<TableCalendar<CheckIn>>(
+      find.byType(TableCalendar<CheckIn>),
+    );
+    calendar.onDaySelected!(DateTime(2026, 10, 13), DateTime(2026, 10, 13));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('complete_checkin')), findsNothing);
+    expect(find.text('未来日期可安排训练，到了当天再打卡。'), findsOneWidget);
+  });
+
+  for (final language in ['zh', 'en']) {
+    testWidgets(
+      '$language check-in failures, history and removal fit large text',
+      (tester) async {
+        final records = MemoryRecordStore();
+        final key = GlobalKey();
+        final clock = DateTime(2026, 10, 12, 9);
+        final controller = await start(
+          tester,
+          records: records,
+          now: () => clock,
+          system: Locale(language),
+          scale: 1.5,
+          size: const Size(360, 800),
+          imageKey: key,
+        );
+        await controller.saveDateSchedule(
+          '2026-10-11',
+          const DaySchedule(
+            kind: DayKind.training,
+            time: TrainingTime.beforeDinner,
+            bodyParts: [BodyPart.back, BodyPart.upperArms],
+          ),
+        );
+        await controller.completeDate('2026-10-11');
+        await controller.saveDateSchedule(
+          '2026-10-12',
+          const DaySchedule(kind: DayKind.rest),
+        );
+        await tester.tap(find.byKey(const ValueKey('nav_3')));
+        await tester.pumpAndSettle();
+        await snapshot(tester, key, 'checkin_calendar_${language}_large');
+        await reveal(tester, find.byKey(const ValueKey('complete_checkin')));
+        records.failSave = true;
+        await tester.tap(find.byKey(const ValueKey('complete_checkin')));
+        await tester.pumpAndSettle();
+        expect(controller.checkInFor('2026-10-12'), isNull);
+        expect(controller.savingCheckIn, isFalse);
+        records.failSave = false;
+        ScaffoldMessenger.of(
+          tester.element(find.byKey(const ValueKey('complete_checkin'))),
+        ).removeCurrentSnackBar();
+        await tester.tap(find.byKey(const ValueKey('complete_checkin')));
+        await tester.pumpAndSettle();
+        await reveal(tester, find.byKey(const ValueKey('selected_checkin')));
+        await snapshot(tester, key, 'checkin_detail_${language}_large');
+        await reveal(tester, find.byKey(const ValueKey('history_2026-10-11')));
+        await snapshot(tester, key, 'checkin_history_${language}_large');
+        await tester.tap(find.byKey(const ValueKey('history_2026-10-11')));
+        await tester.pumpAndSettle();
+        await reveal(tester, find.byKey(const ValueKey('selected_checkin')));
+        expect(
+          tester
+              .widget<Text>(find.byKey(const ValueKey('selected_checkin')))
+              .data,
+          contains(language == 'zh' ? '背部' : 'Back'),
+        );
+        await reveal(tester, find.byKey(const ValueKey('remove_checkin')));
+        await tester.tap(find.byKey(const ValueKey('remove_checkin')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(language == 'zh' ? '取消' : 'Cancel'));
+        await tester.pumpAndSettle();
+        expect(controller.checkInFor('2026-10-11'), isNotNull);
+        records.failSave = true;
+        await tester.tap(find.byKey(const ValueKey('remove_checkin')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('confirm_remove_checkin')));
+        await tester.pumpAndSettle();
+        expect(controller.checkInFor('2026-10-11'), isNotNull);
+        records.failSave = false;
+        await tester.tap(find.byKey(const ValueKey('remove_checkin')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('confirm_remove_checkin')));
+        await tester.pumpAndSettle();
+        expect(controller.checkInFor('2026-10-11'), isNull);
+        expect(controller.scheduleForDate('2026-10-11'), isNotNull);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 
   testWidgets('save failures retain the input and prior language', (
     tester,

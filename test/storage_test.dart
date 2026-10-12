@@ -209,6 +209,148 @@ void main() {
   );
 
   test(
+    'check-in snapshots survive plan changes, deletion and reopening',
+    () async {
+      final plan = (await store.createPlan('History')).single;
+      final completed = DateTime.utc(2026, 10, 12, 6);
+      final training = CheckIn(
+        date: '2026-10-07',
+        kind: DayKind.training,
+        bodyParts: [BodyPart.chest, BodyPart.upperArms],
+        completedAt: completed,
+      );
+      final rest = CheckIn(
+        date: '2026-10-08',
+        kind: DayKind.rest,
+        bodyParts: const [],
+        completedAt: completed,
+      );
+      await store.saveCheckIn(training);
+      await store.saveCheckIn(rest);
+      await store.savePlanDay(
+        PlanDay(
+          planId: plan.id,
+          weekday: 3,
+          schedule: const DaySchedule(kind: DayKind.rest),
+        ),
+      );
+      await store.saveDayOverride(
+        const DayOverride(
+          date: '2026-10-07',
+          schedule: DaySchedule(kind: DayKind.rest),
+        ),
+      );
+      await store.deletePlan(plan.id);
+      await expectLater(
+        store.saveCheckIn(
+          CheckIn(
+            date: training.date,
+            kind: DayKind.rest,
+            bodyParts: const [],
+            completedAt: completed,
+          ),
+        ),
+        throwsA(isA<DatabaseException>()),
+      );
+      await store.close();
+      store = createStore();
+      await store.initialize();
+      final entries = await store.checkIns();
+      expect(entries.map((e) => e.date), ['2026-10-07', '2026-10-08']);
+      expect(entries.first.kind, DayKind.training);
+      expect(entries.first.bodyParts, [BodyPart.chest, BodyPart.upperArms]);
+      expect(entries.first.completedAt.isAtSameMomentAs(completed), isTrue);
+      expect(entries.last.kind, DayKind.rest);
+      expect(entries.last.bodyParts, isEmpty);
+      final db = await databaseFactoryFfi.openDatabase(path);
+      expect(
+        (await db.query(
+          'check_ins',
+          where: 'kind = ?',
+          whereArgs: ['training'],
+        )).single['body_part_ids'],
+        '["chest","upper_arms"]',
+      );
+      await store.deleteCheckIn('2026-10-07');
+      expect((await store.checkIns()).single.date, '2026-10-08');
+      expect((await store.dayOverrides()).single.date, '2026-10-07');
+      await store.close();
+      store = createStore();
+      await store.initialize();
+      expect(await store.checkIns(), hasLength(1));
+    },
+  );
+
+  test('invalid and failed check-in writes retain saved history', () async {
+    final completed = DateTime.utc(2026, 10, 12, 6);
+    final rest = CheckIn(
+      date: '2026-10-08',
+      kind: DayKind.rest,
+      bodyParts: const [],
+      completedAt: completed,
+    );
+    await store.saveCheckIn(rest);
+    for (final invalid in [
+      CheckIn(
+        date: '2026-02-30',
+        kind: DayKind.rest,
+        bodyParts: const [],
+        completedAt: completed,
+      ),
+      CheckIn(
+        date: '2026-10-13',
+        kind: DayKind.rest,
+        bodyParts: const [],
+        completedAt: completed,
+      ),
+      CheckIn(
+        date: rest.date,
+        kind: DayKind.training,
+        bodyParts: const [],
+        completedAt: completed,
+      ),
+      CheckIn(
+        date: rest.date,
+        kind: DayKind.rest,
+        bodyParts: const [BodyPart.back],
+        completedAt: completed,
+      ),
+      CheckIn(
+        date: rest.date,
+        kind: DayKind.training,
+        bodyParts: const [BodyPart.back, BodyPart.back],
+        completedAt: completed,
+      ),
+    ]) {
+      await expectLater(store.saveCheckIn(invalid), throwsArgumentError);
+    }
+    await expectLater(store.deleteCheckIn('2026-02-30'), throwsArgumentError);
+    final db = await databaseFactoryFfi.openDatabase(path);
+    await db.execute(
+      "CREATE TRIGGER fail_checkin BEFORE INSERT ON check_ins BEGIN SELECT RAISE(ABORT, 'test failure'); END",
+    );
+    await expectLater(
+      store.saveCheckIn(
+        CheckIn(
+          date: '2026-10-09',
+          kind: DayKind.rest,
+          bodyParts: const [],
+          completedAt: completed,
+        ),
+      ),
+      throwsA(isA<DatabaseException>()),
+    );
+    await db.execute(
+      "CREATE TRIGGER fail_remove_checkin BEFORE DELETE ON check_ins BEGIN SELECT RAISE(ABORT, 'test failure'); END",
+    );
+    await expectLater(
+      store.deleteCheckIn(rest.date),
+      throwsA(isA<DatabaseException>()),
+    );
+    expect((await store.checkIns()).single.date, rest.date);
+  });
+
+  test(
     'seven-day schedules repeat across weeks, overrides survive reopening',
     () async {
       final id = (await store.createPlan('Week')).single.id;

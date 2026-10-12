@@ -39,6 +39,25 @@ class MemoryRecordStore implements RecordStore {
   bool failInitialize = false;
   final Map<String, PlanDay> days = {};
   final Map<String, DayOverride> overrides = {};
+  final Map<String, CheckIn> savedCheckIns = {};
+  @override
+  Future<List<CheckIn>> checkIns() async => savedCheckIns.values.toList();
+  @override
+  Future<void> saveCheckIn(CheckIn entry) async {
+    if (failSave) throw StateError('Storage write failed');
+    validateCheckIn(entry);
+    if (savedCheckIns.containsKey(entry.date)) {
+      throw StateError('Already checked in');
+    }
+    savedCheckIns[entry.date] = entry;
+  }
+
+  @override
+  Future<void> deleteCheckIn(String date) async {
+    if (failSave) throw StateError('Storage write failed');
+    savedCheckIns.remove(date);
+  }
+
   @override
   Future<List<PlanDay>> planDays(String planId) async =>
       days.values.where((day) => day.planId == planId).toList();

@@ -189,6 +189,17 @@ class CheckIn {
   final DateTime completedAt;
 }
 
+void validateCheckIn(CheckIn entry) {
+  validatedLocalDate(entry.date);
+  final recordedDate = localDateKey(entry.completedAt.toLocal());
+  if (entry.date.compareTo(recordedDate) > 0 ||
+      (entry.kind == DayKind.training && entry.bodyParts.isEmpty) ||
+      (entry.kind == DayKind.rest && entry.bodyParts.isNotEmpty) ||
+      entry.bodyParts.toSet().length != entry.bodyParts.length) {
+    throw ArgumentError('Invalid check-in snapshot');
+  }
+}
+
 class MealPhoto {
   const MealPhoto({
     required this.id,

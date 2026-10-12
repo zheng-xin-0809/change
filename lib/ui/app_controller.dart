@@ -13,7 +13,9 @@ class AppController extends ChangeNotifier {
     required this.records,
     required this.accentStore,
     this.calculation = const PendingCalculationService(),
-  });
+    DateTime Function()? now,
+  }) : now = now ?? DateTime.now;
+  final DateTime Function() now;
   final LanguageStore languageStore;
   final RecordStore records;
   final AccentStore accentStore;
@@ -34,6 +36,10 @@ class AppController extends ChangeNotifier {
   final Map<String, List<PlanDay>> _weekly = {};
   final Map<String, DaySchedule> _overrides = {};
   bool savingSchedule = false;
+  bool savingCheckIn = false;
+  final Map<String, CheckIn> _checkIns = {};
+  CheckIn? checkInFor(String date) => _checkIns[date];
+  List<CheckIn> get checkIns => List.unmodifiable(_checkIns.values);
   DaySchedule? weeklySchedule(int weekday) => _weekly[activePlan?.id]
       ?.where((day) => day.weekday == weekday)
       .firstOrNull
@@ -66,6 +72,10 @@ class AppController extends ChangeNotifier {
       _overrides.clear();
       for (final day in await records.dayOverrides()) {
         _overrides[day.date] = day.schedule;
+      }
+      _checkIns.clear();
+      for (final entry in await records.checkIns()) {
+        _checkIns[entry.date] = entry;
       }
       ready = true;
     } catch (_) {
@@ -178,4 +188,48 @@ class AppController extends ChangeNotifier {
     await records.clearDayOverride(date);
     _overrides.remove(date);
   });
+
+  Future<void> completeDate(String date) async {
+    validatedLocalDate(date);
+    if (savingCheckIn || savingSchedule || savingPlan) {
+      throw StateError('Record operation in progress');
+    }
+    final timestamp = now().toLocal();
+    if (date.compareTo(localDateKey(timestamp)) > 0) {
+      throw ArgumentError('Cannot check in a future date');
+    }
+    if (_checkIns.containsKey(date)) return;
+    final schedule = scheduleForDate(date);
+    if (schedule == null) throw StateError('No schedule for date');
+    validateSchedule(schedule);
+    final entry = CheckIn(
+      date: date,
+      kind: schedule.kind,
+      bodyParts: List.unmodifiable(schedule.bodyParts),
+      completedAt: timestamp,
+    );
+    savingCheckIn = true;
+    notifyListeners();
+    try {
+      await records.saveCheckIn(entry);
+      _checkIns[date] = entry;
+    } finally {
+      savingCheckIn = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> removeCheckIn(String date) async {
+    validatedLocalDate(date);
+    if (savingCheckIn) throw StateError('Check-in operation in progress');
+    savingCheckIn = true;
+    notifyListeners();
+    try {
+      await records.deleteCheckIn(date);
+      _checkIns.remove(date);
+    } finally {
+      savingCheckIn = false;
+      notifyListeners();
+    }
+  }
 }

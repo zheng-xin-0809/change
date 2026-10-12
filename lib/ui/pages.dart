@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:table_calendar/table_calendar.dart';
 
 import '../domain/models.dart';
 import '../l10n/app_localizations.dart';
 import 'app_controller.dart';
+import 'app_theme.dart';
 import 'labels.dart';
 import 'weight_dialog.dart';
 import 'accent_color_editor.dart';
@@ -87,10 +89,12 @@ class _AppShellState extends State<AppShell> {
 }
 
 class PageList extends StatelessWidget {
-  const PageList({super.key, required this.children});
+  const PageList({super.key, required this.children, this.controller});
   final List<Widget> children;
+  final ScrollController? controller;
   @override
   Widget build(BuildContext context) => ListView(
+    controller: controller,
     padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
     children: [
       for (final child in children)
@@ -232,6 +236,13 @@ class HomePage extends StatelessWidget {
           title: l.foundationTitle,
           body: l.foundationBody,
         ),
+        if (controller.checkInFor(localDateKey(controller.now()))
+            case final entry?)
+          InfoCard(
+            icon: Icons.task_alt,
+            title: l.checkInTitle,
+            body: checkInLabel(l, entry),
+          ),
         if (controller.activePlan case final plan?)
           SectionCard(
             child: Column(
@@ -532,7 +543,89 @@ class CalendarPage extends StatefulWidget {
 }
 
 class _CalendarPageState extends State<CalendarPage> {
-  DateTime _selected = DateTime.now();
+  final _scroll = ScrollController();
+  final _detailKey = GlobalKey();
+  late DateTime _selected;
+  late DateTime _focused;
+
+  @override
+  void initState() {
+    super.initState();
+    _selected = widget.controller.now();
+    _focused = _selected;
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _showHistory(CheckIn entry) {
+    setState(() {
+      _selected = DateTime.parse(entry.date);
+      _focused = _selected;
+    });
+    _scroll.jumpTo(0);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final detail = _detailKey.currentContext;
+      if (detail != null) Scrollable.ensureVisible(detail);
+    });
+  }
+
+  Future<void> _complete(String date) async {
+    try {
+      await widget.controller.completeDate(date);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context).checkInSaved)),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context).checkInFailed)),
+      );
+    }
+  }
+
+  Future<void> _remove(String date) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) {
+        final l = AppLocalizations.of(context);
+        return AlertDialog(
+          title: Text(l.removeCheckIn),
+          content: Text(l.removeCheckInBody),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(l.cancel),
+            ),
+            FilledButton(
+              key: const ValueKey('confirm_remove_checkin'),
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(l.removeCheckIn),
+            ),
+          ],
+        );
+      },
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await widget.controller.removeCheckIn(date);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context).checkInRemoved)),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context).checkInFailed)),
+      );
+    }
+  }
+
   Future<void> _restore(String date) async {
     try {
       await widget.controller.restoreDateSchedule(date);
@@ -555,15 +648,165 @@ class _CalendarPageState extends State<CalendarPage> {
     final date = localDateKey(_selected);
     final overridden = controller.hasOverride(date);
     final schedule = controller.scheduleForDate(date);
+    final entry = controller.checkInFor(date);
+    final future = date.compareTo(localDateKey(controller.now())) > 0;
+    final busy =
+        controller.savingCheckIn ||
+        controller.savingPlan ||
+        controller.savingSchedule;
+    final monthly = controller.checkIns.where((item) {
+      final day = DateTime.parse(item.date);
+      return day.year == _focused.year && day.month == _focused.month;
+    }).toList()..sort((a, b) => b.date.compareTo(a.date));
     return PageList(
+      controller: _scroll,
       children: [
         SectionCard(
-          child: CalendarDatePicker(
-            initialDate: _selected,
-            currentDate: DateTime.now(),
-            firstDate: DateTime(2000),
-            lastDate: DateTime(2100, 12, 31),
-            onDateChanged: (date) => setState(() => _selected = date),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TableCalendar<CheckIn>(
+                locale: l.localeName,
+                firstDay: DateTime(2000),
+                lastDay: DateTime(2100, 12, 31),
+                focusedDay: _focused,
+                currentDay: controller.now(),
+                startingDayOfWeek: StartingDayOfWeek.monday,
+                rowHeight: 60,
+                daysOfWeekHeight: 36,
+                availableGestures: AvailableGestures.horizontalSwipe,
+                headerStyle: const HeaderStyle(
+                  formatButtonVisible: false,
+                  titleCentered: true,
+                ),
+                selectedDayPredicate: (day) => isSameDay(day, _selected),
+                onDaySelected: (selected, focused) => setState(() {
+                  _selected = selected;
+                  _focused = focused;
+                }),
+                onPageChanged: (focused) => setState(() => _focused = focused),
+                eventLoader: (day) => [
+                  ?controller.checkInFor(localDateKey(day)),
+                ],
+                calendarStyle: CalendarStyle(
+                  selectedDecoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.primary,
+                    shape: BoxShape.circle,
+                  ),
+                  selectedTextStyle: TextStyle(
+                    color: Theme.of(context).colorScheme.onPrimary,
+                  ),
+                  todayDecoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.primaryContainer,
+                    shape: BoxShape.circle,
+                  ),
+                  todayTextStyle: TextStyle(
+                    color: Theme.of(context).colorScheme.onPrimaryContainer,
+                  ),
+                ),
+                calendarBuilders: CalendarBuilders(
+                  dowBuilder: (context, day) => Center(
+                    child: Semantics(
+                      label: weekdayLabel(l, day.weekday),
+                      excludeSemantics: true,
+                      child: Text(calendarWeekdayLabel(l, day.weekday)),
+                    ),
+                  ),
+                  markerBuilder: (context, day, events) {
+                    if (events.isEmpty) return null;
+                    final item = events.single;
+                    final selected = isSameDay(day, _selected);
+                    final color = selected
+                        ? Theme.of(context).colorScheme.onPrimary
+                        : readableAccent(
+                            Theme.of(context).colorScheme.primary,
+                            Colors.white,
+                          );
+                    return Positioned(
+                      bottom: 6,
+                      child: Semantics(
+                        label: checkInLabel(l, item),
+                        child: Container(
+                          key: ValueKey('checkin_marker_${item.date}'),
+                          width: 7,
+                          height: 7,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: item.kind == DayKind.training ? color : null,
+                            border: Border.all(color: color, width: 1.5),
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 16,
+                runSpacing: 8,
+                children: [
+                  Text(l.calendarTrainingLegend),
+                  Text(l.calendarRestLegend),
+                ],
+              ),
+            ],
+          ),
+        ),
+        SectionCard(
+          key: _detailKey,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                dateLabel(context, _selected),
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              const SizedBox(height: 12),
+              Text(
+                l.checkInTitle,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 8),
+              if (entry != null) ...[
+                Text(
+                  checkInLabel(l, entry),
+                  key: const ValueKey('selected_checkin'),
+                ),
+                const SizedBox(height: 8),
+                Text(l.checkInHistoryHelp),
+                const SizedBox(height: 12),
+                TextButton.icon(
+                  key: const ValueKey('remove_checkin'),
+                  onPressed: busy ? null : () => _remove(date),
+                  icon: const Icon(Icons.undo),
+                  label: Text(l.removeCheckIn),
+                ),
+              ] else ...[
+                Text(l.noCheckIns),
+                const SizedBox(height: 12),
+                if (future)
+                  Text(l.checkInFuture)
+                else if (schedule == null)
+                  Text(l.checkInNeedsSchedule)
+                else
+                  FilledButton.icon(
+                    key: const ValueKey('complete_checkin'),
+                    onPressed: busy ? null : () => _complete(date),
+                    icon: const Icon(Icons.task_alt),
+                    label: Text(
+                      schedule.kind == DayKind.training
+                          ? l.completeTraining
+                          : l.completeRest,
+                    ),
+                  ),
+              ],
+              if (controller.savingCheckIn)
+                Semantics(
+                  label: l.checkInSaving,
+                  child: const LinearProgressIndicator(),
+                ),
+            ],
           ),
         ),
         SectionCard(
@@ -616,6 +859,32 @@ class _CalendarPageState extends State<CalendarPage> {
                       ? null
                       : () => _restore(date),
                   child: Text(l.restoreWeekly),
+                ),
+            ],
+          ),
+        ),
+        SectionCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                l.monthCheckIns,
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              const SizedBox(height: 12),
+              if (monthly.isEmpty) Text(l.noMonthCheckIns),
+              for (final item in monthly)
+                ListTile(
+                  key: ValueKey('history_${item.date}'),
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(
+                    item.kind == DayKind.training
+                        ? Icons.task_alt
+                        : Icons.spa_outlined,
+                  ),
+                  title: Text(dateLabel(context, DateTime.parse(item.date))),
+                  subtitle: Text(checkInLabel(l, item)),
+                  onTap: () => _showHistory(item),
                 ),
             ],
           ),

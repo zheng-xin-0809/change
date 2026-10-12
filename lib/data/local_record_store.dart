@@ -24,6 +24,9 @@ abstract interface class RecordStore {
   Future<void> saveDayOverride(DayOverride day);
   Future<void> clearDayOverride(String date);
   Future<DaySchedule?> scheduleForDate(String planId, String date);
+  Future<List<CheckIn>> checkIns();
+  Future<void> saveCheckIn(CheckIn entry);
+  Future<void> deleteCheckIn(String date);
   Future<void> close();
 }
 
@@ -172,6 +175,47 @@ class LocalRecordStore implements RecordStore {
 
   /// Scheduled collections will use JSON arrays of stable IDs, never labels.
   static String encodeIds(Iterable<String> ids) => jsonEncode(ids.toList());
+
+  @override
+  Future<List<CheckIn>> checkIns() async {
+    final rows = await _database.query('check_ins', orderBy: 'local_date');
+    return rows
+        .map(
+          (row) => CheckIn(
+            date: row['local_date'] as String,
+            kind: DayKind.values.byName(row['kind'] as String),
+            bodyParts: List.unmodifiable(
+              (jsonDecode(row['body_part_ids'] as String) as List).map(
+                (id) => BodyPart.values.singleWhere((part) => part.id == id),
+              ),
+            ),
+            completedAt: DateTime.parse(row['completed_at'] as String),
+          ),
+        )
+        .toList();
+  }
+
+  @override
+  Future<void> saveCheckIn(CheckIn entry) async {
+    validateCheckIn(entry);
+    // Insert only: an existing historical snapshot cannot be silently replaced.
+    await _database.transaction((txn) async {
+      await txn.insert('check_ins', {
+        'local_date': entry.date,
+        'kind': entry.kind.name,
+        'body_part_ids': encodeIds(entry.bodyParts.map((part) => part.id)),
+        'completed_at': entry.completedAt.toUtc().toIso8601String(),
+      });
+    });
+  }
+
+  @override
+  Future<void> deleteCheckIn(String date) async {
+    validatedLocalDate(date);
+    await _database.transaction((txn) async {
+      await txn.delete('check_ins', where: 'local_date = ?', whereArgs: [date]);
+    });
+  }
 
   DaySchedule _schedule(Map<String, Object?> row) => DaySchedule(
     kind: DayKind.values.byName(row['kind'] as String),

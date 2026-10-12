@@ -37,9 +37,24 @@ String weekdayLabel(AppLocalizations l, int weekday) => switch (weekday) {
   _ => throw ArgumentError('Invalid weekday'),
 };
 
+String calendarWeekdayLabel(AppLocalizations l, int weekday) => [
+  l.calendarMon,
+  l.calendarTue,
+  l.calendarWed,
+  l.calendarThu,
+  l.calendarFri,
+  l.calendarSat,
+  l.calendarSun,
+][weekday - 1];
+
 String scheduleLabel(AppLocalizations l, DaySchedule? schedule) {
   if (schedule == null) return l.scheduleUnset;
   if (schedule.kind == DayKind.rest) return l.kindRest;
   return '${l.kindTraining} · ${timeLabel(l, schedule.time!)}\n'
       '${schedule.bodyParts.map((part) => bodyPartLabel(l, part)).join(', ')}';
 }
+
+String checkInLabel(AppLocalizations l, CheckIn entry) =>
+    entry.kind == DayKind.rest
+    ? l.checkedRest
+    : '${l.checkedTraining}\n${entry.bodyParts.map((part) => bodyPartLabel(l, part)).join(', ')}';
