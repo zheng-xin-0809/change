@@ -27,6 +27,9 @@ abstract interface class RecordStore {
   Future<List<CheckIn>> checkIns();
   Future<void> saveCheckIn(CheckIn entry);
   Future<void> deleteCheckIn(String date);
+  Future<List<MealEntry>> mealsForDate(String date);
+  Future<MealEntry> saveMeal(MealEntry entry);
+  Future<void> deleteMeal(String id);
   Future<void> close();
 }
 
@@ -217,6 +220,76 @@ class LocalRecordStore implements RecordStore {
     });
   }
 
+  String _randomId() {
+    final random = Random.secure();
+    return List.generate(
+      16,
+      (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ).join();
+  }
+
+  MealEntry _meal(Map<String, Object?> row) => MealEntry(
+    id: row['id'] as String,
+    date: row['local_date'] as String,
+    type: MealType.values.singleWhere((type) => type.id == row['meal_type_id']),
+    foodName: row['food_name'] as String,
+    carbsG: (row['carbs_g'] as num).toDouble(),
+    proteinG: (row['protein_g'] as num).toDouble(),
+    fatG: (row['fat_g'] as num).toDouble(),
+    note: row['note'] as String,
+  );
+
+  @override
+  Future<List<MealEntry>> mealsForDate(String date) async {
+    validatedLocalDate(date);
+    final rows = await _database.query(
+      'meal_entries',
+      where: 'local_date = ?',
+      whereArgs: [date],
+      orderBy: 'rowid ASC',
+    );
+    return rows.map(_meal).toList();
+  }
+
+  @override
+  Future<MealEntry> saveMeal(MealEntry entry) async {
+    final normalized = validatedMealEntry(entry);
+    final id = normalized.id.isEmpty ? _randomId() : normalized.id;
+    final saved = MealEntry(
+      id: id,
+      date: normalized.date,
+      type: normalized.type,
+      foodName: normalized.foodName,
+      carbsG: normalized.carbsG,
+      proteinG: normalized.proteinG,
+      fatG: normalized.fatG,
+      note: normalized.note,
+    );
+    await _database.transaction((txn) async {
+      await txn.insert('meal_entries', {
+        'id': saved.id,
+        'local_date': saved.date,
+        'meal_type_id': saved.type.id,
+        'food_name': saved.foodName,
+        'carbs_g': saved.carbsG,
+        'protein_g': saved.proteinG,
+        'fat_g': saved.fatG,
+        'note': saved.note,
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+    });
+    return saved;
+  }
+
+  @override
+  Future<void> deleteMeal(String id) async {
+    if (id.trim().isEmpty) {
+      throw ArgumentError('Meal ID cannot be empty');
+    }
+    await _database.transaction((txn) async {
+      await txn.delete('meal_entries', where: 'id = ?', whereArgs: [id]);
+    });
+  }
+
   DaySchedule _schedule(Map<String, Object?> row) => DaySchedule(
     kind: DayKind.values.byName(row['kind'] as String),
     time: row['time_slot_id'] == null
@@ -358,11 +431,7 @@ class LocalRecordStore implements RecordStore {
   @override
   Future<List<TrainingPlan>> createPlan(String name) async {
     final normalized = validatedPlanName(name);
-    final random = Random.secure();
-    final id = List.generate(
-      16,
-      (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
-    ).join();
+    final id = _randomId();
     return _database.transaction((txn) async {
       final existing = await _plans(txn);
       await txn.insert('training_plans', {

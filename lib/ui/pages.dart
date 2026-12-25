@@ -3,14 +3,18 @@ import 'package:intl/intl.dart';
 import 'package:table_calendar/table_calendar.dart';
 
 import '../domain/models.dart';
+import '../domain/nutrition_config.dart';
 import '../l10n/app_localizations.dart';
+import '../services/calculation_service.dart';
+import 'accent_color_editor.dart';
 import 'app_controller.dart';
 import 'app_theme.dart';
 import 'labels.dart';
-import 'weight_dialog.dart';
-import 'accent_color_editor.dart';
+import 'meal_dialog.dart';
+import 'nutrition_config_dialog.dart';
 import 'plan_dialog.dart';
 import 'schedule_dialog.dart';
+import 'weight_dialog.dart';
 
 class AppShell extends StatefulWidget {
   const AppShell({super.key, required this.controller});
@@ -154,10 +158,38 @@ class HomePage extends StatelessWidget {
   });
   final AppController controller;
   final ValueChanged<int> onNavigate;
+
+  Future<void> _completeToday(BuildContext context, String today) async {
+    try {
+      await controller.completeDate(today);
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context).checkInSaved)),
+      );
+    } catch (_) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context).checkInFailed)),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
+    final theme = Theme.of(context);
+    final now = controller.now();
+    final today = localDateKey(now);
     final weight = controller.latest;
+    final todaySchedule = controller.scheduleForDate(today);
+    final todayCheckIn = controller.checkInFor(today);
+    final targets = controller.nutritionTargetsForDate(today);
+    final todayLogged = controller.mealTotalsForDate(today);
+    final busy =
+        controller.savingCheckIn ||
+        controller.savingPlan ||
+        controller.savingSchedule;
+
     return PageList(
       children: [
         Padding(
@@ -165,19 +197,167 @@ class HomePage extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                dateLabel(context, DateTime.now()),
-                style: Theme.of(context).textTheme.labelLarge,
-              ),
+              Text(dateLabel(context, now), style: theme.textTheme.labelLarge),
               const SizedBox(height: 16),
-              Text(
-                l.homeGreeting,
-                style: Theme.of(context).textTheme.headlineLarge,
-              ),
+              Text(l.homeGreeting, style: theme.textTheme.headlineLarge),
+              const SizedBox(height: 8),
+              Text(l.homeSubtitle, style: theme.textTheme.bodyLarge),
+            ],
+          ),
+        ),
+        SectionCard(
+          key: const ValueKey('home_schedule_card'),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(l.todayScheduleTitle, style: theme.textTheme.titleLarge),
+              if (controller.activePlan case final plan?) ...[
+                const SizedBox(height: 8),
+                Text(
+                  '${l.currentPlan} · ${plan.name}',
+                  key: const ValueKey('home_active_plan'),
+                  style: theme.textTheme.titleMedium,
+                ),
+              ],
               const SizedBox(height: 8),
               Text(
-                l.homeSubtitle,
-                style: Theme.of(context).textTheme.bodyLarge,
+                scheduleLabel(l, todaySchedule),
+                style: theme.textTheme.bodyLarge,
+              ),
+              if (controller.hasOverride(today)) ...[
+                const SizedBox(height: 4),
+                Text(l.dateOverrideLabel, style: theme.textTheme.bodyMedium),
+              ],
+              if (todayCheckIn != null) ...[
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Icon(Icons.task_alt, color: theme.colorScheme.primary),
+                    Text(checkInLabel(l, todayCheckIn)),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  if (todayCheckIn == null && todaySchedule != null)
+                    FilledButton.icon(
+                      key: const ValueKey('home_complete_checkin'),
+                      onPressed: busy
+                          ? null
+                          : () => _completeToday(context, today),
+                      icon: const Icon(Icons.task_alt),
+                      label: Text(
+                        todaySchedule.kind == DayKind.training
+                            ? l.completeTraining
+                            : l.completeRest,
+                      ),
+                    ),
+                  OutlinedButton.icon(
+                    key: const ValueKey('home_edit_schedule'),
+                    onPressed: busy
+                        ? null
+                        : () => showDialog<void>(
+                            context: context,
+                            barrierDismissible: false,
+                            builder: (_) => ScheduleDialog(
+                              controller: controller,
+                              title: dateLabel(context, now),
+                              date: today,
+                              initial: todaySchedule,
+                            ),
+                          ),
+                    icon: const Icon(Icons.edit_outlined),
+                    label: Text(l.quickEditToday),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        SectionCard(
+          key: const ValueKey('home_nutrition_card'),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(l.todayNutritionTitle, style: theme.textTheme.titleLarge),
+              const SizedBox(height: 12),
+              if (targets != null) ...[
+                Text(
+                  caloriesSummaryLabel(l, targets.daily),
+                  style: theme.textTheme.headlineSmall,
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  macrosSummaryLabel(l, targets.daily),
+                  style: theme.textTheme.bodyLarge,
+                ),
+                if (!todayLogged.isZero) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    '${l.loggedLabel}: ${macrosSummaryLabel(l, todayLogged)}',
+                    style: theme.textTheme.bodyMedium,
+                  ),
+                ],
+                const SizedBox(height: 16),
+                for (final meal in MealType.values)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          mealLabel(l, meal),
+                          style: theme.textTheme.titleSmall,
+                        ),
+                        Text(
+                          macrosSummaryLabel(l, targets.meals[meal]!),
+                          style: theme.textTheme.bodyMedium,
+                        ),
+                      ],
+                    ),
+                  ),
+              ] else ...[
+                Text(
+                  weight == null && todaySchedule == null
+                      ? l.nutritionNeedsBoth
+                      : weight == null
+                      ? l.nutritionNeedsWeight
+                      : l.nutritionNeedsSchedule,
+                  style: theme.textTheme.bodyLarge,
+                ),
+              ],
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  FilledButton.icon(
+                    key: const ValueKey('home_open_diet_meals'),
+                    onPressed: () => onNavigate(2),
+                    icon: const Icon(Icons.restaurant_outlined),
+                    label: Text(l.openDietMeals),
+                  ),
+                  OutlinedButton.icon(
+                    key: const ValueKey('home_edit_formula'),
+                    onPressed: () => showDialog<void>(
+                      context: context,
+                      barrierDismissible: false,
+                      builder: (_) => NutritionConfigDialog(
+                        controller: controller,
+                        initialScenario: todaySchedule == null
+                            ? null
+                            : AllocationScenarioId.fromSchedule(todaySchedule),
+                      ),
+                    ),
+                    icon: const Icon(Icons.calculate_outlined),
+                    label: Text(l.editFormula),
+                  ),
+                ],
               ),
             ],
           ),
@@ -192,22 +372,19 @@ class HomePage extends StatelessWidget {
                 children: [
                   Icon(
                     Icons.offline_bolt_outlined,
-                    color: Theme.of(context).colorScheme.primary,
+                    color: theme.colorScheme.primary,
                   ),
                   Text(l.offlineLabel),
                 ],
               ),
-              const SizedBox(height: 24),
-              Text(
-                l.latestWeight,
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
+              const SizedBox(height: 20),
+              Text(l.latestWeight, style: theme.textTheme.titleMedium),
               const SizedBox(height: 8),
               Text(
                 weight == null
                     ? l.noWeight
                     : weightLabel(context, weight.kilograms),
-                style: Theme.of(context).textTheme.headlineSmall,
+                style: theme.textTheme.headlineSmall,
               ),
               if (weight != null) ...[
                 const SizedBox(height: 8),
@@ -215,59 +392,27 @@ class HomePage extends StatelessWidget {
                   l.recordedOn(dateLabel(context, DateTime.parse(weight.date))),
                 ),
               ],
-              const SizedBox(height: 20),
-              FilledButton.icon(
-                key: const ValueKey('home_weight'),
-                onPressed: () => onNavigate(2),
-                icon: const Icon(Icons.add),
-                label: Text(l.openDiet),
-              ),
-              const SizedBox(height: 8),
-              OutlinedButton.icon(
-                onPressed: () => onNavigate(1),
-                icon: const Icon(Icons.fitness_center),
-                label: Text(l.openPlans),
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  FilledButton.icon(
+                    key: const ValueKey('home_weight'),
+                    onPressed: () => onNavigate(2),
+                    icon: const Icon(Icons.add),
+                    label: Text(l.openDiet),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () => onNavigate(1),
+                    icon: const Icon(Icons.fitness_center),
+                    label: Text(l.openPlans),
+                  ),
+                ],
               ),
             ],
           ),
         ),
-        InfoCard(
-          icon: Icons.spa_outlined,
-          title: l.foundationTitle,
-          body: l.foundationBody,
-        ),
-        if (controller.checkInFor(localDateKey(controller.now()))
-            case final entry?)
-          InfoCard(
-            icon: Icons.task_alt,
-            title: l.checkInTitle,
-            body: checkInLabel(l, entry),
-          ),
-        if (controller.activePlan case final plan?)
-          SectionCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  l.currentPlan,
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  plan.name,
-                  key: const ValueKey('home_active_plan'),
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  scheduleLabel(
-                    l,
-                    controller.scheduleForDate(localDateKey(DateTime.now())),
-                  ),
-                ),
-              ],
-            ),
-          ),
       ],
     );
   }
@@ -434,52 +579,159 @@ class PlansPage extends StatelessWidget {
   }
 }
 
-class DietPage extends StatelessWidget {
+class DietPage extends StatefulWidget {
   const DietPage({super.key, required this.controller});
   final AppController controller;
 
-  Future<void> _record(BuildContext context) async {
-    final date = localDateKey(DateTime.now());
+  @override
+  State<DietPage> createState() => _DietPageState();
+}
+
+class _DietPageState extends State<DietPage> {
+  late DateTime _selectedDate;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedDate = widget.controller.now();
+  }
+
+  Future<void> _selectDate(DateTime next) async {
+    setState(() => _selectedDate = next);
     try {
-      final existing = await controller.records.weightFor(date);
-      if (!context.mounted) return;
-      await showDialog<void>(
-        context: context,
-        barrierDismissible: false,
-        builder: (_) => WeightDialog(
-          controller: controller,
-          date: date,
-          existing: existing,
-        ),
-      );
+      await widget.controller.loadMealsForDate(localDateKey(next));
     } catch (_) {
-      if (!context.mounted) return;
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(AppLocalizations.of(context).loadFailed)),
       );
     }
   }
 
+  Future<void> _recordWeight() async {
+    final date = localDateKey(widget.controller.now());
+    try {
+      final existing = await widget.controller.records.weightFor(date);
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => WeightDialog(
+          controller: widget.controller,
+          date: date,
+          existing: existing,
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context).loadFailed)),
+      );
+    }
+  }
+
+  Future<void> _quickLogTarget(
+    String date,
+    MealType type,
+    MacroTargets target,
+  ) async {
+    final l = AppLocalizations.of(context);
+    try {
+      await widget.controller.saveMeal(
+        MealEntry(
+          id: '',
+          date: date,
+          type: type,
+          foodName: l.onTargetFoodName(mealLabel(l, type)),
+          carbsG: target.carbsG,
+          proteinG: target.proteinG,
+          fatG: target.fatG,
+        ),
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(l.mealSaved)));
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(l.saveFailed)));
+    }
+  }
+
+  Future<void> _deleteMeal(String date, String id) async {
+    final l = AppLocalizations.of(context);
+    try {
+      await widget.controller.deleteMeal(date, id);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(l.mealDeleted)));
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(l.saveFailed)));
+    }
+  }
+
+  Widget _macroProgressRow(
+    BuildContext context, {
+    required String label,
+    required double logged,
+    required double target,
+  }) {
+    final l = AppLocalizations.of(context);
+    final ratio = target <= 0 ? 0.0 : (logged / target).clamp(0.0, 1.0);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              Text(label, style: Theme.of(context).textTheme.titleSmall),
+              Text(
+                l.loggedVsTarget(
+                  formatMacroNumber(l, logged),
+                  formatMacroNumber(l, target),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          LinearProgressIndicator(value: ratio),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
+    final theme = Theme.of(context);
+    final controller = widget.controller;
+    final now = controller.now();
+    final todayKey = localDateKey(now);
+    final date = localDateKey(_selectedDate);
+    final isToday = date == todayKey;
     final weight = controller.latest;
+    final schedule = controller.scheduleForDate(date);
+    final targets = controller.nutritionTargetsForDate(date);
+    final dailyLogged = controller.mealTotalsForDate(date);
+
     return PageList(
       children: [
         SectionCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                l.weightTitle,
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
+              Text(l.weightTitle, style: theme.textTheme.titleLarge),
               const SizedBox(height: 12),
               Text(
                 weight == null
                     ? l.noWeight
                     : weightLabel(context, weight.kilograms),
-                style: Theme.of(context).textTheme.headlineSmall,
+                style: theme.textTheme.headlineSmall,
               ),
               if (weight != null) ...[
                 const SizedBox(height: 8),
@@ -490,47 +742,266 @@ class DietPage extends StatelessWidget {
               const SizedBox(height: 16),
               FilledButton.icon(
                 key: const ValueKey('record_weight'),
-                onPressed: () => _record(context),
+                onPressed: _recordWeight,
                 icon: const Icon(Icons.add),
                 label: Text(
-                  weight?.date == localDateKey(DateTime.now())
-                      ? l.editWeight
-                      : l.recordWeight,
+                  weight?.date == todayKey ? l.editWeight : l.recordWeight,
                 ),
               ),
             ],
           ),
         ),
-        Text(l.dailyMeals, style: Theme.of(context).textTheme.titleLarge),
-        for (final meal in MealType.values)
-          SectionCard(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Icon(Icons.restaurant_outlined),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        mealLabel(l, meal),
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                      const SizedBox(height: 4),
-                      Text(l.mealComingSoon),
-                    ],
+        SectionCard(
+          key: const ValueKey('diet_date_bar'),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                dateLabel(context, _selectedDate),
+                style: theme.textTheme.titleLarge,
+              ),
+              const SizedBox(height: 4),
+              Text(scheduleLabel(l, schedule)),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton.icon(
+                    key: const ValueKey('diet_prev_day'),
+                    onPressed: () => _selectDate(
+                      _selectedDate.subtract(const Duration(days: 1)),
+                    ),
+                    icon: const Icon(Icons.chevron_left),
+                    label: Text(l.previousDay),
                   ),
+                  if (!isToday)
+                    TextButton(
+                      key: const ValueKey('diet_today_button'),
+                      onPressed: () => _selectDate(now),
+                      child: Text(l.backToToday),
+                    ),
+                  OutlinedButton.icon(
+                    key: const ValueKey('diet_next_day'),
+                    onPressed: () =>
+                        _selectDate(_selectedDate.add(const Duration(days: 1))),
+                    icon: const Icon(Icons.chevron_right),
+                    label: Text(l.nextDay),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        SectionCard(
+          key: const ValueKey('diet_nutrition_summary'),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(l.nutritionFormulaTitle, style: theme.textTheme.titleLarge),
+              const SizedBox(height: 12),
+              if (targets != null) ...[
+                Text(
+                  caloriesSummaryLabel(l, targets.daily),
+                  style: theme.textTheme.titleMedium,
+                ),
+                const SizedBox(height: 12),
+                _macroProgressRow(
+                  context,
+                  label: l.carbs,
+                  logged: dailyLogged.carbsG,
+                  target: targets.daily.carbsG,
+                ),
+                _macroProgressRow(
+                  context,
+                  label: l.protein,
+                  logged: dailyLogged.proteinG,
+                  target: targets.daily.proteinG,
+                ),
+                _macroProgressRow(
+                  context,
+                  label: l.fat,
+                  logged: dailyLogged.fatG,
+                  target: targets.daily.fatG,
+                ),
+              ] else ...[
+                Text(
+                  weight == null && schedule == null
+                      ? l.nutritionNeedsBoth
+                      : weight == null
+                      ? l.nutritionNeedsWeight
+                      : l.nutritionNeedsSchedule,
                 ),
               ],
-            ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                key: const ValueKey('edit_nutrition_config'),
+                onPressed: () => showDialog<void>(
+                  context: context,
+                  barrierDismissible: false,
+                  builder: (_) => NutritionConfigDialog(
+                    controller: controller,
+                    initialScenario: schedule == null
+                        ? null
+                        : AllocationScenarioId.fromSchedule(schedule),
+                  ),
+                ),
+                icon: const Icon(Icons.tune),
+                label: Text(l.editFormula),
+              ),
+            ],
           ),
-        InfoCard(
-          icon: Icons.calculate_outlined,
-          title: l.calculationTitle,
-          body: l.calculationPending,
         ),
+        Text(l.dailyMeals, style: theme.textTheme.titleLarge),
+        for (final meal in MealType.values)
+          _MealSectionCard(
+            meal: meal,
+            date: date,
+            entries: controller.mealsForDateAndType(date, meal),
+            logged: controller.mealTotalsForType(date, meal),
+            target: targets?.meals[meal],
+            busy: controller.savingMeal,
+            onAdd: () => showDialog<void>(
+              context: context,
+              barrierDismissible: false,
+              builder: (_) => MealDialog(
+                controller: controller,
+                date: date,
+                type: meal,
+                target: targets?.meals[meal],
+              ),
+            ),
+            onEdit: (entry) => showDialog<void>(
+              context: context,
+              barrierDismissible: false,
+              builder: (_) => MealDialog(
+                controller: controller,
+                date: date,
+                type: meal,
+                existing: entry,
+                target: targets?.meals[meal],
+              ),
+            ),
+            onDelete: (entry) => _deleteMeal(date, entry.id),
+            onQuickLog:
+                targets?.meals[meal] != null && !targets!.meals[meal]!.isZero
+                ? () => _quickLogTarget(date, meal, targets.meals[meal]!)
+                : null,
+          ),
       ],
+    );
+  }
+}
+
+class _MealSectionCard extends StatelessWidget {
+  const _MealSectionCard({
+    required this.meal,
+    required this.date,
+    required this.entries,
+    required this.logged,
+    required this.target,
+    required this.busy,
+    required this.onAdd,
+    required this.onEdit,
+    required this.onDelete,
+    required this.onQuickLog,
+  });
+
+  final MealType meal;
+  final String date;
+  final List<MealEntry> entries;
+  final MacroTargets logged;
+  final MacroTargets? target;
+  final bool busy;
+  final VoidCallback onAdd;
+  final ValueChanged<MealEntry> onEdit;
+  final ValueChanged<MealEntry> onDelete;
+  final VoidCallback? onQuickLog;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final theme = Theme.of(context);
+    return SectionCard(
+      key: ValueKey('meal_card_${meal.id}'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Icon(Icons.restaurant_outlined, color: theme.colorScheme.primary),
+              Text(mealLabel(l, meal), style: theme.textTheme.titleMedium),
+            ],
+          ),
+          if (target != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              '${l.targetLabel}: ${macrosSummaryLabel(l, target!)}',
+              style: theme.textTheme.bodyMedium,
+            ),
+          ],
+          if (entries.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              '${l.loggedLabel}: ${macrosSummaryLabel(l, logged)}',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 8),
+            for (final entry in entries)
+              ListTile(
+                key: ValueKey('meal_entry_${entry.id}'),
+                contentPadding: EdgeInsets.zero,
+                title: Text(entry.foodName),
+                subtitle: Text(
+                  entry.note.isEmpty
+                      ? macrosSummaryLabel(
+                          l,
+                          MacroTargets(
+                            carbsG: entry.carbsG,
+                            proteinG: entry.proteinG,
+                            fatG: entry.fatG,
+                          ),
+                        )
+                      : '${macrosSummaryLabel(l, MacroTargets(carbsG: entry.carbsG, proteinG: entry.proteinG, fatG: entry.fatG))}\n${entry.note}',
+                ),
+                onTap: busy ? null : () => onEdit(entry),
+                trailing: IconButton(
+                  key: ValueKey('delete_meal_${entry.id}'),
+                  tooltip: l.deleteMeal,
+                  onPressed: busy ? null : () => onDelete(entry),
+                  icon: const Icon(Icons.delete_outline),
+                ),
+              ),
+          ] else ...[
+            const SizedBox(height: 8),
+            Text(l.noMealEntries, style: theme.textTheme.bodyMedium),
+          ],
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              OutlinedButton.icon(
+                key: ValueKey('add_meal_${meal.id}'),
+                onPressed: busy ? null : onAdd,
+                icon: const Icon(Icons.add),
+                label: Text(l.addMeal),
+              ),
+              if (onQuickLog != null)
+                FilledButton.tonalIcon(
+                  key: ValueKey('quick_log_${meal.id}'),
+                  onPressed: busy ? null : onQuickLog,
+                  icon: const Icon(Icons.check),
+                  label: Text(l.quickLogTarget),
+                ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }
@@ -963,10 +1434,62 @@ class SettingsPage extends StatelessWidget {
           title: l.backgroundTitle,
           body: l.backgroundLater,
         ),
-        InfoCard(
-          icon: Icons.calculate_outlined,
-          title: l.calculationTitle,
-          body: l.calculationPending,
+        SectionCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                Icons.calculate_outlined,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+              const SizedBox(height: 16),
+              Text(
+                l.nutritionFormulaTitle,
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                l.calculationConfigured(
+                  formatMacroNumber(
+                    l,
+                    controller.nutritionConfig.trainingRates.carbsPerKg,
+                  ),
+                  formatMacroNumber(
+                    l,
+                    controller.nutritionConfig.trainingRates.proteinPerKg,
+                  ),
+                  formatMacroNumber(
+                    l,
+                    controller.nutritionConfig.trainingRates.fatPerKg,
+                  ),
+                  formatMacroNumber(
+                    l,
+                    controller.nutritionConfig.restRates.carbsPerKg,
+                  ),
+                  formatMacroNumber(
+                    l,
+                    controller.nutritionConfig.restRates.proteinPerKg,
+                  ),
+                  formatMacroNumber(
+                    l,
+                    controller.nutritionConfig.restRates.fatPerKg,
+                  ),
+                ),
+                style: Theme.of(context).textTheme.bodyLarge,
+              ),
+              const SizedBox(height: 16),
+              OutlinedButton.icon(
+                key: const ValueKey('settings_edit_formula'),
+                onPressed: () => showDialog<void>(
+                  context: context,
+                  barrierDismissible: false,
+                  builder: (_) => NutritionConfigDialog(controller: controller),
+                ),
+                icon: const Icon(Icons.tune),
+                label: Text(l.editFormula),
+              ),
+            ],
+          ),
         ),
         InfoCard(
           icon: Icons.palette_outlined,

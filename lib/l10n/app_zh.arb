@@ -170,5 +170,145 @@
   "monthCheckIns": "本月打卡记录",
   "noMonthCheckIns": "本月还没有打卡",
   "calendarTrainingLegend": "● 训练完成",
-  "calendarRestLegend": "○ 休息打卡"
+  "calendarRestLegend": "○ 休息打卡",
+  "todayScheduleTitle": "今日安排",
+  "todayNutritionTitle": "今日营养目标",
+  "dailyTargetSummary": "约 {kcal} 千卡",
+  "@dailyTargetSummary": {
+    "placeholders": {
+      "kcal": {
+        "type": "String"
+      }
+    }
+  },
+  "macrosSummary": "碳水 {carbs}g · 蛋白质 {protein}g · 脂肪 {fat}g",
+  "@macrosSummary": {
+    "placeholders": {
+      "carbs": {
+        "type": "String"
+      },
+      "protein": {
+        "type": "String"
+      },
+      "fat": {
+        "type": "String"
+      }
+    }
+  },
+  "loggedVsTarget": "{logged}g / {target}g",
+  "@loggedVsTarget": {
+    "placeholders": {
+      "logged": {
+        "type": "String"
+      },
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "nutritionNeedsWeight": "先记录一次体重，即可自动算出每日与四餐目标。",
+  "nutritionNeedsSchedule": "先设置当天训练时段或休息，即可按时段分配四餐目标。",
+  "nutritionNeedsBoth": "记录体重并设置当天训练或休息安排后，这里会自动算出四餐碳蛋脂目标。",
+  "editFormula": "调整公式",
+  "openDietMeals": "记录饮食",
+  "quickCheckIn": "今日打卡",
+  "quickEditToday": "修改今日安排",
+  "nutritionFormulaTitle": "营养计算公式",
+  "nutritionFormulaHelp": "按体重（g/kg）计算每日总量，再按训练时段或休息日分配到四餐。所有系数随时可调。",
+  "trainingDayRates": "训练日系数（g/kg 体重）",
+  "restDayRates": "休息日系数（g/kg 体重）",
+  "mealAllocationTitle": "四餐分配比例（%）",
+  "scenarioLabel": "选择场景",
+  "splitTotals": "当前合计：碳水 {carbs}% · 蛋白质 {protein}% · 脂肪 {fat}%",
+  "@splitTotals": {
+    "placeholders": {
+      "carbs": {
+        "type": "int"
+      },
+      "protein": {
+        "type": "int"
+      },
+      "fat": {
+        "type": "int"
+      }
+    }
+  },
+  "nutritionRateInvalid": "请输入 0 到 20 之间的有效数字。",
+  "nutritionPercentInvalid": "请输入 0 到 100 之间的整数。",
+  "nutritionSplitSumInvalid": "每个场景下四餐的碳水、蛋白质、脂肪比例合计必须都等于 100%。",
+  "nutritionFormulaSaved": "计算公式已保存",
+  "resetDefaults": "恢复默认",
+  "previousDay": "前一天",
+  "nextDay": "后一天",
+  "backToToday": "回到今天",
+  "targetLabel": "目标",
+  "loggedLabel": "已记录",
+  "addMeal": "添加记录",
+  "editMeal": "编辑记录",
+  "deleteMeal": "删除记录",
+  "quickLogTarget": "按目标记一笔",
+  "fillMealTarget": "按本餐目标填入",
+  "onTargetFoodName": "{meal}（按目标）",
+  "@onTargetFoodName": {
+    "placeholders": {
+      "meal": {
+        "type": "String"
+      }
+    }
+  },
+  "noMealEntries": "暂未记录",
+  "mealSaved": "餐食已保存",
+  "mealDeleted": "餐食已删除",
+  "foodNameHint": "例如：燕麦 + 鸡蛋白",
+  "foodNameInvalid": "请输入 1 至 80 个字符的食物名称。",
+  "macroGramField": "{macro}（克）",
+  "@macroGramField": {
+    "placeholders": {
+      "macro": {
+        "type": "String"
+      }
+    }
+  },
+  "macroPercentField": "{macro}（%）",
+  "@macroPercentField": {
+    "placeholders": {
+      "macro": {
+        "type": "String"
+      }
+    }
+  },
+  "macroGramInvalid": "请输入 0 到 5000 之间的有效克数。",
+  "noteHint": "可选备注",
+  "noteInvalid": "备注不能超过 200 个字符。",
+  "calculationConfigured": "当前使用可自定义公式（训练日 {tCarbs}/{tProtein}/{tFat}，休息日 {rCarbs}/{rProtein}/{rFat} g/kg），可随时调整系数和四餐比例。",
+  "@calculationConfigured": {
+    "placeholders": {
+      "tCarbs": {
+        "type": "String"
+      },
+      "tProtein": {
+        "type": "String"
+      },
+      "tFat": {
+        "type": "String"
+      },
+      "rCarbs": {
+        "type": "String"
+      },
+      "rProtein": {
+        "type": "String"
+      },
+      "rFat": {
+        "type": "String"
+      }
+    }
+  },
+  "mealTargetValue": "本餐目标：{summary}",
+  "@mealTargetValue": {
+    "placeholders": {
+      "summary": {
+        "type": "String"
+      }
+    }
+  }
 }

@@ -1,5 +1,9 @@
+import 'package:intl/intl.dart';
+
 import '../domain/models.dart';
+import '../domain/nutrition_config.dart';
 import '../l10n/app_localizations.dart';
+import '../services/calculation_service.dart';
 
 String mealLabel(AppLocalizations l, MealType type) => switch (type) {
   MealType.breakfast => l.breakfast,
@@ -58,3 +62,27 @@ String checkInLabel(AppLocalizations l, CheckIn entry) =>
     entry.kind == DayKind.rest
     ? l.checkedRest
     : '${l.checkedTraining}\n${entry.bodyParts.map((part) => bodyPartLabel(l, part)).join(', ')}';
+
+String scenarioLabel(AppLocalizations l, AllocationScenario scenario) =>
+    switch (scenario) {
+      AllocationScenario.afterBreakfast => l.afterBreakfast,
+      AllocationScenario.beforeLunch => l.beforeLunch,
+      AllocationScenario.beforeDinner => l.beforeDinner,
+      AllocationScenario.afterDinner => l.afterDinner,
+      AllocationScenario.rest => l.kindRest,
+    };
+
+String formatMacroNumber(AppLocalizations l, double value) =>
+    NumberFormat('0.#', l.localeName).format(value);
+
+String macrosSummaryLabel(AppLocalizations l, MacroTargets targets) =>
+    l.macrosSummary(
+      formatMacroNumber(l, targets.carbsG),
+      formatMacroNumber(l, targets.proteinG),
+      formatMacroNumber(l, targets.fatG),
+    );
+
+String caloriesSummaryLabel(AppLocalizations l, MacroTargets targets) =>
+    l.dailyTargetSummary(
+      NumberFormat('0', l.localeName).format(targets.calories.round()),
+    );

@@ -169,6 +169,34 @@ class MealEntry {
   final String note;
 }
 
+/// Validates and normalizes user-entered meal text and macro grams.
+MealEntry validatedMealEntry(MealEntry entry) {
+  validatedLocalDate(entry.date);
+  final name = entry.foodName.trim();
+  final note = entry.note.trim();
+  if (name.isEmpty || name.runes.length > 80) {
+    throw ArgumentError('Food name must contain 1 to 80 characters');
+  }
+  if (note.runes.length > 200) {
+    throw ArgumentError('Meal note must be at most 200 characters');
+  }
+  for (final value in [entry.carbsG, entry.proteinG, entry.fatG]) {
+    if (!value.isFinite || value < 0 || value > 5000) {
+      throw ArgumentError('Macro grams must be between 0 and 5000');
+    }
+  }
+  return MealEntry(
+    id: entry.id.trim(),
+    date: entry.date,
+    type: entry.type,
+    foodName: name,
+    carbsG: entry.carbsG,
+    proteinG: entry.proteinG,
+    fatG: entry.fatG,
+    note: note,
+  );
+}
+
 class WeightEntry {
   const WeightEntry({required this.date, required this.kilograms});
   final String date;

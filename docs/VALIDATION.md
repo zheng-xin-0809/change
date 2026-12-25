@@ -83,3 +83,17 @@ python tools/dev.py integration -d 设备ID
 - APK：build/app/outputs/flutter-apk/app-debug.apk。
 - SHA256：2840BE69F5BDA7F92F93EAD8EEE048471DF015A90BB53C5C5C1FE5CC4095C1BD。
 - 构建仍有 SDK XML v3/v4 工具版本警告，未阻止 APK 生成；真实手机运行仍待验收。
+
+## 可自定义营养公式、首页仪表盘与四餐轻量记录（2026-12-25）
+
+- 新增可自定义 `NutritionConfig`（训练日 / 休息日 `g/kg` 碳蛋脂系数 + 四种训练时段及休息日共五种场景的四餐百分比分配），通过 `SharedPreferencesAsync` 持久化，支持恢复默认与严格 100% 合计校验。
+- 新增 `ConfigurableCalculationService`（同时保留 `PendingCalculationService` 与既有接口契约），结合最新体重与当日训练时段或休息日实时计算每日总量、估算热量和四餐碳蛋脂目标。
+- 升级首页为日常仪表盘：展示今日安排（含无活跃计划时的单日覆盖）、快捷修改今日安排、一键今日打卡、今日四餐营养目标与「调整公式」入口；统一使用注入的 `controller.now()`，修复删除计划时清理 `_weekly` 缓存以及强调色预览复用 `textOnAccent`。
+- 升级饮食页：支持前一天 / 后一天 / 回到今天日期切换、每日碳蛋脂进度条、基于 SQLite `meal_entries`（沿用 schema version 1，无迁移）的四餐增删改与「按目标记一笔」快捷记录；暂不引入拍照。
+- 格式化、`flutter gen-l10n`（`untranslated_messages.json` 为 `{}`）、`flutter analyze`（No issues found）通过；`flutter test`：**37 项全部通过**（含公式边界/JSON 往返、SQLite 餐食重启持久化、首页实时重算与快捷打卡、中英文 360px / 150% 大字号饮食与公式弹窗测试）。
+- 已查看 `build/qa/home_nutrition_zh.png`、`build/qa/diet_meals_zh_large.png`、`build/qa/formula_dialog_zh_large.png` 与 `build/qa/formula_dialog_en_large.png` 电脑端 Widget 测试截图，未见溢出或截断。
+- `integration_test/app_test.dart` 已补充营养公式偏好与当日餐食记录的重建恢复断言；本机当前未连接 Android 设备，真机覆盖安装与离线重启仍待手机验收。
+- `flutter build apk --debug`：成功，89.7 秒；183,867,591 字节，约 175.3 MiB。
+- APK：`build/app/outputs/flutter-apk/app-debug.apk`。
+- SHA256：`DFCEF6411568A25995F698AF7C65858121716314762729E17A50B442075B0B7D`。
+- 构建仍有 SDK XML v3/v4 工具版本警告，未阻止 APK 生成；同签名覆盖安装无需卸载旧版。

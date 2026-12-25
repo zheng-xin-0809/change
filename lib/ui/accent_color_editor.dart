@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../domain/accent_color.dart';
 import '../l10n/app_localizations.dart';
 import 'app_controller.dart';
+import 'app_theme.dart';
 
 class AccentColorEditor extends StatefulWidget {
   const AccentColorEditor({super.key, required this.controller});
@@ -83,7 +84,7 @@ class _AccentColorEditorState extends State<AccentColorEditor> {
               alignment: Alignment.center,
               child: Text(
                 l.accentPreview,
-                style: TextStyle(color: textColor(color)),
+                style: TextStyle(color: textOnAccent(color)),
               ),
             ),
             const SizedBox(height: 20),
@@ -144,6 +145,3 @@ class _AccentColorEditorState extends State<AccentColorEditor> {
     );
   }
 }
-
-Color textColor(Color color) =>
-    color.computeLuminance() > 0.45 ? Colors.black : Colors.white;

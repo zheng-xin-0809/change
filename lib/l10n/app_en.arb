@@ -184,5 +184,145 @@
   "monthCheckIns": "This month’s check-ins",
   "noMonthCheckIns": "No check-ins this month",
   "calendarTrainingLegend": "● Training completed",
-  "calendarRestLegend": "○ Rest recorded"
+  "calendarRestLegend": "○ Rest recorded",
+  "todayScheduleTitle": "Today’s schedule",
+  "todayNutritionTitle": "Today’s macro targets",
+  "dailyTargetSummary": "Est. {kcal} kcal",
+  "@dailyTargetSummary": {
+    "placeholders": {
+      "kcal": {
+        "type": "String"
+      }
+    }
+  },
+  "macrosSummary": "Carbs {carbs}g · Protein {protein}g · Fat {fat}g",
+  "@macrosSummary": {
+    "placeholders": {
+      "carbs": {
+        "type": "String"
+      },
+      "protein": {
+        "type": "String"
+      },
+      "fat": {
+        "type": "String"
+      }
+    }
+  },
+  "loggedVsTarget": "{logged}g / {target}g",
+  "@loggedVsTarget": {
+    "placeholders": {
+      "logged": {
+        "type": "String"
+      },
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "nutritionNeedsWeight": "Record your weight to calculate daily and four-meal targets.",
+  "nutritionNeedsSchedule": "Set today’s training slot or rest day to calculate four-meal targets.",
+  "nutritionNeedsBoth": "Record your weight and set today’s schedule to see four-meal macro targets.",
+  "editFormula": "Edit formula",
+  "openDietMeals": "Log meals",
+  "quickCheckIn": "Check in today",
+  "quickEditToday": "Edit today",
+  "nutritionFormulaTitle": "Nutrition formula",
+  "nutritionFormulaHelp": "Daily totals scale with body weight (g/kg) and split across four meals by training slot or rest day. Edit anytime.",
+  "trainingDayRates": "Training day rates (g/kg)",
+  "restDayRates": "Rest day rates (g/kg)",
+  "mealAllocationTitle": "Four-meal split (%)",
+  "scenarioLabel": "Scenario",
+  "splitTotals": "Totals: Carbs {carbs}% · Protein {protein}% · Fat {fat}%",
+  "@splitTotals": {
+    "placeholders": {
+      "carbs": {
+        "type": "int"
+      },
+      "protein": {
+        "type": "int"
+      },
+      "fat": {
+        "type": "int"
+      }
+    }
+  },
+  "nutritionRateInvalid": "Enter a valid number from 0 to 20.",
+  "nutritionPercentInvalid": "Enter a whole number from 0 to 100.",
+  "nutritionSplitSumInvalid": "Carbs, protein and fat percentages must each total 100% for every scenario.",
+  "nutritionFormulaSaved": "Formula saved",
+  "resetDefaults": "Reset defaults",
+  "previousDay": "Previous day",
+  "nextDay": "Next day",
+  "backToToday": "Today",
+  "targetLabel": "Target",
+  "loggedLabel": "Logged",
+  "addMeal": "Add entry",
+  "editMeal": "Edit entry",
+  "deleteMeal": "Delete entry",
+  "quickLogTarget": "Log as target",
+  "fillMealTarget": "Fill meal target",
+  "onTargetFoodName": "{meal} (on target)",
+  "@onTargetFoodName": {
+    "placeholders": {
+      "meal": {
+        "type": "String"
+      }
+    }
+  },
+  "noMealEntries": "No entries yet",
+  "mealSaved": "Meal saved",
+  "mealDeleted": "Meal deleted",
+  "foodNameHint": "For example, Oats and egg whites",
+  "foodNameInvalid": "Enter a food name with 1 to 80 characters.",
+  "macroGramField": "{macro} (g)",
+  "@macroGramField": {
+    "placeholders": {
+      "macro": {
+        "type": "String"
+      }
+    }
+  },
+  "macroPercentField": "{macro} (%)",
+  "@macroPercentField": {
+    "placeholders": {
+      "macro": {
+        "type": "String"
+      }
+    }
+  },
+  "macroGramInvalid": "Enter a valid amount from 0 to 5000 g.",
+  "noteHint": "Optional note",
+  "noteInvalid": "Notes must be at most 200 characters.",
+  "calculationConfigured": "Using customizable formula (training {tCarbs}/{tProtein}/{tFat}, rest {rCarbs}/{rProtein}/{rFat} g/kg). Edit rates and meal splits anytime.",
+  "@calculationConfigured": {
+    "placeholders": {
+      "tCarbs": {
+        "type": "String"
+      },
+      "tProtein": {
+        "type": "String"
+      },
+      "tFat": {
+        "type": "String"
+      },
+      "rCarbs": {
+        "type": "String"
+      },
+      "rProtein": {
+        "type": "String"
+      },
+      "rFat": {
+        "type": "String"
+      }
+    }
+  },
+  "mealTargetValue": "Meal target: {summary}",
+  "@mealTargetValue": {
+    "placeholders": {
+      "summary": {
+        "type": "String"
+      }
+    }
+  }
 }

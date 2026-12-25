@@ -1,8 +1,10 @@
-import 'package:fit_notes/data/language_store.dart';
 import 'package:fit_notes/data/accent_store.dart';
-import 'package:fit_notes/domain/accent_color.dart';
+import 'package:fit_notes/data/language_store.dart';
 import 'package:fit_notes/data/local_record_store.dart';
+import 'package:fit_notes/data/nutrition_config_store.dart';
+import 'package:fit_notes/domain/accent_color.dart';
 import 'package:fit_notes/domain/models.dart';
+import 'package:fit_notes/domain/nutrition_config.dart';
 
 class MemoryLanguageStore implements LanguageStore {
   LanguageMode mode = LanguageMode.system;
@@ -30,16 +32,65 @@ class MemoryAccentStore implements AccentStore {
   }
 }
 
+class MemoryNutritionConfigStore implements NutritionConfigStore {
+  NutritionConfig config = NutritionConfig.defaults;
+  bool failWrite = false;
+
+  @override
+  Future<NutritionConfig> read() async => config;
+
+  @override
+  Future<void> write(NutritionConfig value) async {
+    value.validate();
+    if (failWrite) throw StateError('Simulated unavailable storage');
+    config = value;
+  }
+}
+
 class MemoryRecordStore implements RecordStore {
   final Map<String, WeightEntry> weights = {};
   List<TrainingPlan> savedPlans = [];
   int _nextPlanId = 0;
+  int _nextMealId = 0;
   bool failPlans = false;
   bool failSave = false;
   bool failInitialize = false;
   final Map<String, PlanDay> days = {};
   final Map<String, DayOverride> overrides = {};
   final Map<String, CheckIn> savedCheckIns = {};
+  final Map<String, MealEntry> savedMeals = {};
+
+  @override
+  Future<List<MealEntry>> mealsForDate(String date) async {
+    validatedLocalDate(date);
+    return savedMeals.values.where((meal) => meal.date == date).toList();
+  }
+
+  @override
+  Future<MealEntry> saveMeal(MealEntry entry) async {
+    if (failSave) throw StateError('Storage write failed');
+    final normalized = validatedMealEntry(entry);
+    final id = normalized.id.isEmpty ? 'meal_${_nextMealId++}' : normalized.id;
+    final saved = MealEntry(
+      id: id,
+      date: normalized.date,
+      type: normalized.type,
+      foodName: normalized.foodName,
+      carbsG: normalized.carbsG,
+      proteinG: normalized.proteinG,
+      fatG: normalized.fatG,
+      note: normalized.note,
+    );
+    savedMeals[id] = saved;
+    return saved;
+  }
+
+  @override
+  Future<void> deleteMeal(String id) async {
+    if (failSave) throw StateError('Storage write failed');
+    savedMeals.remove(id);
+  }
+
   @override
   Future<List<CheckIn>> checkIns() async => savedCheckIns.values.toList();
   @override

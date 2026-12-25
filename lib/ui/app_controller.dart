@@ -1,26 +1,45 @@
 import 'package:flutter/widgets.dart';
 
-import '../data/language_store.dart';
 import '../data/accent_store.dart';
-import '../domain/accent_color.dart';
+import '../data/language_store.dart';
 import '../data/local_record_store.dart';
+import '../data/nutrition_config_store.dart';
+import '../domain/accent_color.dart';
 import '../domain/models.dart';
+import '../domain/nutrition_config.dart';
 import '../services/calculation_service.dart';
+
+class _FallbackNutritionConfigStore implements NutritionConfigStore {
+  NutritionConfig _config = NutritionConfig.defaults;
+  @override
+  Future<NutritionConfig> read() async => _config;
+  @override
+  Future<void> write(NutritionConfig config) async {
+    config.validate();
+    _config = config;
+  }
+}
 
 class AppController extends ChangeNotifier {
   AppController({
     required this.languageStore,
     required this.records,
     required this.accentStore,
-    this.calculation = const PendingCalculationService(),
+    NutritionConfigStore? nutritionConfigStore,
+    this.calculation = const ConfigurableCalculationService(),
     DateTime Function()? now,
-  }) : now = now ?? DateTime.now;
+  }) : nutritionConfigStore =
+           nutritionConfigStore ?? _FallbackNutritionConfigStore(),
+       now = now ?? DateTime.now;
   final DateTime Function() now;
   final LanguageStore languageStore;
   final RecordStore records;
   final AccentStore accentStore;
+  final NutritionConfigStore nutritionConfigStore;
   AccentColor accentColor = AccentColor.defaultColor;
   bool savingAccent = false;
+  NutritionConfig nutritionConfig = NutritionConfig.defaults;
+  bool savingNutritionConfig = false;
   final CalculationService calculation;
   LanguageMode languageMode = LanguageMode.system;
   WeightEntry? latest;
@@ -38,6 +57,8 @@ class AppController extends ChangeNotifier {
   bool savingSchedule = false;
   bool savingCheckIn = false;
   final Map<String, CheckIn> _checkIns = {};
+  final Map<String, List<MealEntry>> _mealsByDate = {};
+  bool savingMeal = false;
   CheckIn? checkInFor(String date) => _checkIns[date];
   List<CheckIn> get checkIns => List.unmodifiable(_checkIns.values);
   DaySchedule? weeklySchedule(int weekday) => _weekly[activePlan?.id]
@@ -47,6 +68,53 @@ class AppController extends ChangeNotifier {
   bool hasOverride(String date) => _overrides.containsKey(date);
   DaySchedule? scheduleForDate(String date) =>
       _overrides[date] ?? weeklySchedule(validatedLocalDate(date).weekday);
+
+  List<MealEntry> mealsForDate(String date) =>
+      List.unmodifiable(_mealsByDate[date] ?? const []);
+
+  List<MealEntry> mealsForDateAndType(String date, MealType type) =>
+      List.unmodifiable(
+        (_mealsByDate[date] ?? const []).where((entry) => entry.type == type),
+      );
+
+  MacroTargets mealTotalsForDate(String date) =>
+      (_mealsByDate[date] ?? const []).fold(
+        MacroTargets.zero,
+        (total, item) =>
+            total +
+            MacroTargets(
+              carbsG: item.carbsG,
+              proteinG: item.proteinG,
+              fatG: item.fatG,
+            ),
+      );
+
+  MacroTargets mealTotalsForType(String date, MealType type) =>
+      mealsForDateAndType(date, type).fold(
+        MacroTargets.zero,
+        (total, item) =>
+            total +
+            MacroTargets(
+              carbsG: item.carbsG,
+              proteinG: item.proteinG,
+              fatG: item.fatG,
+            ),
+      );
+
+  CalculationResult? nutritionTargetsForDate(String date) {
+    final weight = latest;
+    final schedule = scheduleForDate(date);
+    if (weight == null || schedule == null) return null;
+    final service = calculation;
+    if (service is ConfigurableCalculationService) {
+      return service.calculateForSchedule(
+        weightKg: weight.kilograms,
+        schedule: schedule,
+        config: nutritionConfig,
+      );
+    }
+    return null;
+  }
 
   Locale? get locale => switch (languageMode) {
     LanguageMode.system => null,
@@ -62,6 +130,7 @@ class AppController extends ChangeNotifier {
     try {
       languageMode = await languageStore.read();
       accentColor = await accentStore.read();
+      nutritionConfig = await nutritionConfigStore.read();
       await records.initialize();
       latest = await records.latestWeight();
       _plans = await records.plans();
@@ -77,6 +146,9 @@ class AppController extends ChangeNotifier {
       for (final entry in await records.checkIns()) {
         _checkIns[entry.date] = entry;
       }
+      _mealsByDate.clear();
+      final today = localDateKey(now());
+      _mealsByDate[today] = await records.mealsForDate(today);
       ready = true;
     } catch (_) {
       startupFailed = true;
@@ -121,6 +193,67 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  Future<void> setNutritionConfig(NutritionConfig config) async {
+    config.validate();
+    if (savingNutritionConfig) {
+      throw StateError('Nutrition config operation already in progress');
+    }
+    savingNutritionConfig = true;
+    notifyListeners();
+    try {
+      await nutritionConfigStore.write(config);
+      nutritionConfig = config;
+    } finally {
+      savingNutritionConfig = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> loadMealsForDate(String date) async {
+    validatedLocalDate(date);
+    final entries = await records.mealsForDate(date);
+    _mealsByDate[date] = entries;
+    notifyListeners();
+  }
+
+  Future<MealEntry> saveMeal(MealEntry entry) async {
+    validatedMealEntry(entry);
+    if (savingMeal) throw StateError('Meal operation already in progress');
+    savingMeal = true;
+    notifyListeners();
+    try {
+      final saved = await records.saveMeal(entry);
+      final list = [...?_mealsByDate[saved.date]];
+      final index = list.indexWhere((item) => item.id == saved.id);
+      if (index >= 0) {
+        list[index] = saved;
+      } else {
+        list.add(saved);
+      }
+      _mealsByDate[saved.date] = list;
+      return saved;
+    } finally {
+      savingMeal = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> deleteMeal(String date, String id) async {
+    validatedLocalDate(date);
+    if (savingMeal) throw StateError('Meal operation already in progress');
+    savingMeal = true;
+    notifyListeners();
+    try {
+      await records.deleteMeal(id);
+      _mealsByDate[date] = [
+        ...?_mealsByDate[date]?.where((item) => item.id != id),
+      ];
+    } finally {
+      savingMeal = false;
+      notifyListeners();
+    }
+  }
+
   Future<void> _changePlans(
     Future<List<TrainingPlan>> Function() operation,
   ) async {
@@ -143,8 +276,11 @@ class AppController extends ChangeNotifier {
       _changePlans(() => records.renamePlan(id, name));
   Future<void> activatePlan(String id) =>
       _changePlans(() => records.activatePlan(id));
-  Future<void> deletePlan(String id) =>
-      _changePlans(() => records.deletePlan(id));
+  Future<void> deletePlan(String id) => _changePlans(() async {
+    final remaining = await records.deletePlan(id);
+    _weekly.remove(id);
+    return remaining;
+  });
 
   Future<void> _changeSchedule(Future<void> Function() operation) async {
     if (savingSchedule || savingPlan) {

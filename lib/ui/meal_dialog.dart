@@ -1,0 +1,271 @@
+import 'package:flutter/material.dart';
+
+import '../domain/models.dart';
+import '../l10n/app_localizations.dart';
+import '../services/calculation_service.dart';
+import 'app_controller.dart';
+import 'labels.dart';
+
+class MealDialog extends StatefulWidget {
+  const MealDialog({
+    super.key,
+    required this.controller,
+    required this.date,
+    required this.type,
+    this.existing,
+    this.target,
+  });
+
+  final AppController controller;
+  final String date;
+  final MealType type;
+  final MealEntry? existing;
+  final MacroTargets? target;
+
+  @override
+  State<MealDialog> createState() => _MealDialogState();
+}
+
+class _MealDialogState extends State<MealDialog> {
+  final _form = GlobalKey<FormState>();
+  late final TextEditingController _food = TextEditingController(
+    text: widget.existing?.foodName ?? '',
+  );
+  late final TextEditingController _carbs = TextEditingController(
+    text: widget.existing == null ? '' : _fmt(widget.existing!.carbsG),
+  );
+  late final TextEditingController _protein = TextEditingController(
+    text: widget.existing == null ? '' : _fmt(widget.existing!.proteinG),
+  );
+  late final TextEditingController _fat = TextEditingController(
+    text: widget.existing == null ? '' : _fmt(widget.existing!.fatG),
+  );
+  late final TextEditingController _note = TextEditingController(
+    text: widget.existing?.note ?? '',
+  );
+  bool _saving = false;
+  bool _failed = false;
+
+  static String _fmt(double value) =>
+      value == value.roundToDouble() ? value.toStringAsFixed(0) : '$value';
+
+  double? _parseGram(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return 0;
+    final value = double.tryParse(trimmed.replaceAll(',', '.'));
+    if (value == null || !value.isFinite || value < 0 || value > 5000) {
+      return null;
+    }
+    return value;
+  }
+
+  @override
+  void dispose() {
+    _food.dispose();
+    _carbs.dispose();
+    _protein.dispose();
+    _fat.dispose();
+    _note.dispose();
+    super.dispose();
+  }
+
+  void _fillTarget(AppLocalizations l) {
+    final target = widget.target;
+    if (target == null) return;
+    setState(() {
+      if (_food.text.trim().isEmpty) {
+        _food.text = l.onTargetFoodName(mealLabel(l, widget.type));
+      }
+      _carbs.text = _fmt(target.carbsG);
+      _protein.text = _fmt(target.proteinG);
+      _fat.text = _fmt(target.fatG);
+    });
+  }
+
+  Future<void> _save() async {
+    if (_saving || !_form.currentState!.validate()) return;
+    setState(() {
+      _saving = true;
+      _failed = false;
+    });
+    final entry = MealEntry(
+      id: widget.existing?.id ?? '',
+      date: widget.date,
+      type: widget.type,
+      foodName: _food.text,
+      carbsG: _parseGram(_carbs.text)!,
+      proteinG: _parseGram(_protein.text)!,
+      fatG: _parseGram(_fat.text)!,
+      note: _note.text,
+    );
+    try {
+      await widget.controller.saveMeal(entry);
+      if (!mounted) return;
+      final messenger = ScaffoldMessenger.of(context);
+      final message = AppLocalizations.of(context).mealSaved;
+      Navigator.of(context).pop();
+      messenger.showSnackBar(SnackBar(content: Text(message)));
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _failed = true;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final theme = Theme.of(context);
+    final target = widget.target;
+
+    return PopScope(
+      canPop: !_saving,
+      child: AlertDialog(
+        title: Text(
+          '${widget.existing == null ? l.addMeal : l.editMeal} · ${mealLabel(l, widget.type)}',
+        ),
+        scrollable: true,
+        content: SizedBox(
+          width: 440,
+          child: Form(
+            key: _form,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (target != null && !target.isZero) ...[
+                  Text(
+                    l.mealTargetValue(macrosSummaryLabel(l, target)),
+                    style: theme.textTheme.bodyMedium,
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton(
+                    key: const ValueKey('fill_meal_target'),
+                    onPressed: _saving ? null : () => _fillTarget(l),
+                    child: Text(l.fillMealTarget),
+                  ),
+                  const SizedBox(height: 16),
+                ],
+                TextFormField(
+                  key: const ValueKey('meal_food_name'),
+                  controller: _food,
+                  autofocus: widget.existing == null,
+                  enabled: !_saving,
+                  textInputAction: TextInputAction.next,
+                  decoration: InputDecoration(
+                    labelText: l.foodName,
+                    hintText: l.foodNameHint,
+                    errorMaxLines: 3,
+                  ),
+                  validator: (value) {
+                    final name = (value ?? '').trim();
+                    return name.isEmpty || name.runes.length > 80
+                        ? l.foodNameInvalid
+                        : null;
+                  },
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  key: const ValueKey('meal_carbs'),
+                  controller: _carbs,
+                  enabled: !_saving,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  textInputAction: TextInputAction.next,
+                  decoration: InputDecoration(
+                    labelText: l.macroGramField(l.carbs),
+                    hintText: '0',
+                    errorMaxLines: 3,
+                  ),
+                  validator: (value) => _parseGram(value ?? '') == null
+                      ? l.macroGramInvalid
+                      : null,
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  key: const ValueKey('meal_protein'),
+                  controller: _protein,
+                  enabled: !_saving,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  textInputAction: TextInputAction.next,
+                  decoration: InputDecoration(
+                    labelText: l.macroGramField(l.protein),
+                    hintText: '0',
+                    errorMaxLines: 3,
+                  ),
+                  validator: (value) => _parseGram(value ?? '') == null
+                      ? l.macroGramInvalid
+                      : null,
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  key: const ValueKey('meal_fat'),
+                  controller: _fat,
+                  enabled: !_saving,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  textInputAction: TextInputAction.next,
+                  decoration: InputDecoration(
+                    labelText: l.macroGramField(l.fat),
+                    hintText: '0',
+                    errorMaxLines: 3,
+                  ),
+                  validator: (value) => _parseGram(value ?? '') == null
+                      ? l.macroGramInvalid
+                      : null,
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  key: const ValueKey('meal_note'),
+                  controller: _note,
+                  enabled: !_saving,
+                  textInputAction: TextInputAction.done,
+                  decoration: InputDecoration(
+                    labelText: l.note,
+                    hintText: l.noteHint,
+                    errorMaxLines: 3,
+                  ),
+                  validator: (value) => (value ?? '').trim().runes.length > 200
+                      ? l.noteInvalid
+                      : null,
+                  onFieldSubmitted: (_) => _save(),
+                ),
+                if (_failed) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    l.saveFailed,
+                    style: TextStyle(color: theme.colorScheme.error),
+                  ),
+                ],
+                if (_saving)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 12),
+                    child: LinearProgressIndicator(),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            key: const ValueKey('cancel_meal'),
+            onPressed: _saving ? null : () => Navigator.of(context).pop(),
+            child: Text(l.cancel),
+          ),
+          FilledButton(
+            key: const ValueKey('save_meal'),
+            onPressed: _saving ? null : _save,
+            child: Text(l.save),
+          ),
+        ],
+      ),
+    );
+  }
+}

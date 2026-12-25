@@ -509,4 +509,96 @@ void main() {
       expect(await store.dayOverrides(), hasLength(1));
     },
   );
+
+  test(
+    'meal entries persist across reopening, validate inputs and delete cleanly',
+    () async {
+      final first = await store.saveMeal(
+        const MealEntry(
+          id: '',
+          date: '2026-10-12',
+          type: MealType.breakfast,
+          foodName: '  燕麦 Oats  ',
+          carbsG: 50,
+          proteinG: 25.5,
+          fatG: 8,
+          note: '  热牛奶  ',
+        ),
+      );
+      expect(first.id, isNotEmpty);
+      expect(first.foodName, '燕麦 Oats');
+      expect(first.note, '热牛奶');
+
+      final updated = await store.saveMeal(
+        MealEntry(
+          id: first.id,
+          date: '2026-10-12',
+          type: MealType.breakfast,
+          foodName: '燕麦加鸡蛋',
+          carbsG: 55,
+          proteinG: 32,
+          fatG: 12,
+        ),
+      );
+      expect(updated.id, first.id);
+
+      await store.saveMeal(
+        const MealEntry(
+          id: '',
+          date: '2026-10-13',
+          type: MealType.postWorkout,
+          foodName: '鸡胸米饭',
+          carbsG: 70,
+          proteinG: 40,
+          fatG: 5,
+        ),
+      );
+
+      for (final invalid in [
+        const MealEntry(
+          id: '',
+          date: '2026-02-30',
+          type: MealType.breakfast,
+          foodName: 'Oats',
+          carbsG: 10,
+          proteinG: 10,
+          fatG: 5,
+        ),
+        const MealEntry(
+          id: '',
+          date: '2026-10-12',
+          type: MealType.breakfast,
+          foodName: '   ',
+          carbsG: 10,
+          proteinG: 10,
+          fatG: 5,
+        ),
+        const MealEntry(
+          id: '',
+          date: '2026-10-12',
+          type: MealType.breakfast,
+          foodName: 'Oats',
+          carbsG: -1,
+          proteinG: 10,
+          fatG: 5,
+        ),
+      ]) {
+        await expectLater(store.saveMeal(invalid), throwsArgumentError);
+      }
+
+      await store.close();
+      store = createStore();
+      await store.initialize();
+
+      final day12 = await store.mealsForDate('2026-10-12');
+      expect(day12, hasLength(1));
+      expect(day12.single.foodName, '燕麦加鸡蛋');
+      expect(day12.single.carbsG, 55);
+      expect(await store.mealsForDate('2026-10-13'), hasLength(1));
+
+      await store.deleteMeal(first.id);
+      expect(await store.mealsForDate('2026-10-12'), isEmpty);
+      expect(await store.mealsForDate('2026-10-13'), hasLength(1));
+    },
+  );
 }

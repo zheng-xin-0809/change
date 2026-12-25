@@ -6,11 +6,13 @@ import 'package:integration_test/integration_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:fit_notes/data/language_store.dart';
 import 'package:fit_notes/data/accent_store.dart';
+import 'package:fit_notes/data/language_store.dart';
 import 'package:fit_notes/data/local_record_store.dart';
-import 'package:fit_notes/domain/models.dart';
+import 'package:fit_notes/data/nutrition_config_store.dart';
 import 'package:fit_notes/domain/accent_color.dart';
+import 'package:fit_notes/domain/models.dart';
+import 'package:fit_notes/domain/nutrition_config.dart';
 import 'package:fit_notes/ui/app.dart';
 import 'package:fit_notes/ui/app_controller.dart';
 
@@ -25,6 +27,7 @@ void main() {
       ).create(recursive: true);
       const preferenceKey = 'integration_test.locale_mode';
       const accentPreferenceKey = 'integration_test.accent_hex';
+      const nutritionPreferenceKey = 'integration_test.nutrition_config';
       final preferences = SharedPreferencesAsync();
       LocalRecordStore newStore() => LocalRecordStore(
         databasePath: p.join(isolated.path, 'test.db'),
@@ -34,15 +37,30 @@ void main() {
       var controller = AppController(
         languageStore: LocalLanguageStore(key: preferenceKey),
         accentStore: LocalAccentStore(key: accentPreferenceKey),
+        nutritionConfigStore: LocalNutritionConfigStore(
+          key: nutritionPreferenceKey,
+        ),
         records: store,
       );
       try {
         await preferences.remove(preferenceKey);
         await preferences.remove(accentPreferenceKey);
+        await preferences.remove(nutritionPreferenceKey);
         await controller.initialize();
         await tester.pumpWidget(FitNotesApp(controller: controller));
         await tester.pumpAndSettle();
         await controller.setAccent(AccentColor.parse('#D04020')!);
+        await controller.setNutritionConfig(
+          NutritionConfig(
+            trainingRates: const MacroRates(
+              carbsPerKg: 3.5,
+              proteinPerKg: 2.2,
+              fatPerKg: 0.8,
+            ),
+            restRates: NutritionConfig.defaults.restRates,
+            splits: NutritionConfig.defaults.splits,
+          ),
+        );
         await controller.setLanguage(LanguageMode.en);
         await controller.createPlan('力量 Plan');
         await controller.createPlan('Weekend');
@@ -84,6 +102,18 @@ void main() {
         );
         await tester.tap(find.byKey(const ValueKey('save_weight')));
         await tester.pumpAndSettle();
+        final today = localDateKey(DateTime.now());
+        await controller.saveMeal(
+          MealEntry(
+            id: '',
+            date: today,
+            type: MealType.breakfast,
+            foodName: 'Oats',
+            carbsG: 45,
+            proteinG: 20,
+            fatG: 8,
+          ),
+        );
         await tester.pumpWidget(const SizedBox());
         await tester.pumpAndSettle();
         controller.dispose();
@@ -92,11 +122,16 @@ void main() {
         controller = AppController(
           languageStore: LocalLanguageStore(key: preferenceKey),
           accentStore: LocalAccentStore(key: accentPreferenceKey),
+          nutritionConfigStore: LocalNutritionConfigStore(
+            key: nutritionPreferenceKey,
+          ),
           records: store,
         );
         await controller.initialize();
         expect(controller.locale, const Locale('en'));
         expect(controller.accentColor.hex, '#D04020');
+        expect(controller.nutritionConfig.trainingRates.carbsPerKg, 3.5);
+        expect(controller.mealsForDate(today), hasLength(1));
         expect(controller.plans, hasLength(2));
         expect(controller.activePlan!.name, 'Weekend 自填');
         expect(controller.checkInFor('2026-10-07')!.kind, DayKind.training);
@@ -131,6 +166,7 @@ void main() {
         await store.close();
         await preferences.remove(preferenceKey);
         await preferences.remove(accentPreferenceKey);
+        await preferences.remove(nutritionPreferenceKey);
         await isolated.delete(recursive: true);
       }
     },

@@ -37,6 +37,7 @@ void main() {
     WidgetTester tester, {
     MemoryLanguageStore? languages,
     MemoryAccentStore? accents,
+    MemoryNutritionConfigStore? nutritionConfigs,
     MemoryRecordStore? records,
     Locale system = const Locale('zh', 'CN'),
     double scale = 1,
@@ -57,6 +58,7 @@ void main() {
     final controller = AppController(
       languageStore: languages ?? MemoryLanguageStore(),
       accentStore: accents ?? MemoryAccentStore(),
+      nutritionConfigStore: nutritionConfigs ?? MemoryNutritionConfigStore(),
       records: records ?? MemoryRecordStore(),
       now: now,
     );
@@ -114,7 +116,9 @@ void main() {
       expect(find.text('创建计划'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('nav_2')));
       await tester.pumpAndSettle();
+      await reveal(tester, find.text('早饭'));
       expect(find.text('早饭'), findsOneWidget);
+      await reveal(tester, find.text('练前餐'));
       expect(find.text('练前餐'), findsOneWidget);
       await snapshot(tester, key, 'diet_zh');
       await tester.tap(find.byKey(const ValueKey('nav_3')));
@@ -167,6 +171,7 @@ void main() {
   ) async {
     final records = MemoryRecordStore();
     await start(tester, records: records);
+    await reveal(tester, find.byKey(const ValueKey('home_weight')));
     await tester.tap(find.byKey(const ValueKey('home_weight')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('record_weight')));
@@ -183,6 +188,7 @@ void main() {
     expect(records.weights.values.single.kilograms, 65.5);
     await tester.tap(find.byKey(const ValueKey('nav_0')));
     await tester.pumpAndSettle();
+    await reveal(tester, find.text('65.5 千克'));
     expect(find.text('65.5 千克'), findsOneWidget);
   });
 
@@ -730,4 +736,167 @@ void main() {
     expect(AccentColor.parse('#12aBcD')!.hex, '#12ABCD');
     expect(AccentColor.parse('#12ABC'), isNull);
   });
+
+  testWidgets(
+    'home dashboard recalculates four-meal targets, supports formula edit and quick check-in',
+    (tester) async {
+      final records = MemoryRecordStore();
+      final configs = MemoryNutritionConfigStore();
+      final clock = DateTime(2026, 10, 12, 8, 30);
+      final key = GlobalKey();
+      final controller = await start(
+        tester,
+        records: records,
+        nutritionConfigs: configs,
+        now: () => clock,
+        imageKey: key,
+      );
+      await controller.saveWeight(
+        const WeightEntry(date: '2026-10-12', kilograms: 70),
+      );
+      await controller.saveDateSchedule(
+        '2026-10-12',
+        const DaySchedule(
+          kind: DayKind.training,
+          time: TrainingTime.beforeLunch,
+          bodyParts: [BodyPart.chest],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Home displays today's schedule even without an active plan, plus targets.
+      await reveal(tester, find.byKey(const ValueKey('home_nutrition_card')));
+      expect(find.text('碳水 210g · 蛋白质 140g · 脂肪 56g'), findsOneWidget);
+      expect(find.text('碳水 52.5g · 蛋白质 35g · 脂肪 16.8g'), findsOneWidget);
+      await snapshot(tester, key, 'home_nutrition_zh');
+
+      // Quick check-in directly from Home.
+      await reveal(tester, find.byKey(const ValueKey('home_complete_checkin')));
+      await tester.tap(find.byKey(const ValueKey('home_complete_checkin')));
+      await tester.pumpAndSettle();
+      expect(controller.checkInFor('2026-10-12')!.kind, DayKind.training);
+
+      // Edit formula training carbs from 3 to 4 g/kg and verify live recalculation.
+      await reveal(tester, find.byKey(const ValueKey('home_edit_formula')));
+      await tester.tap(find.byKey(const ValueKey('home_edit_formula')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('rate_training_carbs')),
+        '4',
+      );
+      await tester.tap(find.byKey(const ValueKey('save_nutrition_config')));
+      await tester.pumpAndSettle();
+      expect(configs.config.trainingRates.carbsPerKg, 4.0);
+      expect(find.text('碳水 280g · 蛋白质 140g · 脂肪 56g'), findsOneWidget);
+
+      // Switch today to rest day from Home and verify live recalculation.
+      await reveal(tester, find.byKey(const ValueKey('home_edit_schedule')));
+      await tester.tap(find.byKey(const ValueKey('home_edit_schedule')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('kind_rest')));
+      await tester.tap(find.byKey(const ValueKey('save_schedule')));
+      await tester.pumpAndSettle();
+      expect(find.text('碳水 140g · 蛋白质 140g · 脂肪 63g'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  for (final language in ['zh', 'en']) {
+    testWidgets(
+      '$language diet meal logging, quick-target fill and formula dialog fit large text',
+      (tester) async {
+        final records = MemoryRecordStore();
+        final configs = MemoryNutritionConfigStore();
+        final clock = DateTime(2026, 10, 12, 12);
+        final key = GlobalKey();
+        final controller = await start(
+          tester,
+          records: records,
+          nutritionConfigs: configs,
+          now: () => clock,
+          system: Locale(language),
+          scale: 1.5,
+          size: const Size(360, 800),
+          imageKey: key,
+        );
+        await controller.saveWeight(
+          const WeightEntry(date: '2026-10-12', kilograms: 70),
+        );
+        await controller.saveDateSchedule(
+          '2026-10-12',
+          const DaySchedule(
+            kind: DayKind.training,
+            time: TrainingTime.beforeLunch,
+            bodyParts: [BodyPart.back],
+          ),
+        );
+        await tester.tap(find.byKey(const ValueKey('nav_2')));
+        await tester.pumpAndSettle();
+
+        // Quick-log breakfast as target.
+        await reveal(tester, find.byKey(const ValueKey('quick_log_breakfast')));
+        await tester.tap(find.byKey(const ValueKey('quick_log_breakfast')));
+        await tester.pumpAndSettle();
+        expect(
+          controller.mealsForDateAndType('2026-10-12', MealType.breakfast),
+          hasLength(1),
+        );
+        await snapshot(tester, key, 'diet_meals_${language}_large');
+
+        // Manually add a post-workout meal via dialog.
+        await reveal(
+          tester,
+          find.byKey(const ValueKey('add_meal_post_workout')),
+        );
+        await tester.tap(find.byKey(const ValueKey('add_meal_post_workout')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('fill_meal_target')));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const ValueKey('meal_food_name')),
+          'Chicken rice',
+        );
+        await tester.tap(find.byKey(const ValueKey('save_meal')));
+        await tester.pumpAndSettle();
+        expect(
+          controller.mealsForDateAndType('2026-10-12', MealType.postWorkout),
+          hasLength(1),
+        );
+
+        // Delete the added meal entry.
+        final postId = controller
+            .mealsForDateAndType('2026-10-12', MealType.postWorkout)
+            .single
+            .id;
+        await reveal(tester, find.byKey(ValueKey('delete_meal_$postId')));
+        await tester.tap(find.byKey(ValueKey('delete_meal_$postId')));
+        await tester.pumpAndSettle();
+        expect(
+          controller.mealsForDateAndType('2026-10-12', MealType.postWorkout),
+          isEmpty,
+        );
+
+        // Open formula dialog and verify split validation on narrow large-text screen.
+        await reveal(
+          tester,
+          find.byKey(const ValueKey('edit_nutrition_config')),
+        );
+        await tester.tap(find.byKey(const ValueKey('edit_nutrition_config')));
+        await tester.pumpAndSettle();
+        await snapshot(tester, key, 'formula_dialog_${language}_large');
+        await tester.enterText(
+          find.byKey(const ValueKey('split_breakfast_carbs')),
+          '99',
+        );
+        await tester.tap(find.byKey(const ValueKey('save_nutrition_config')));
+        await tester.pumpAndSettle();
+        expect(find.byType(AlertDialog), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('reset_nutrition_config')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('cancel_nutrition_config')));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 }
