@@ -97,3 +97,15 @@ python tools/dev.py integration -d 设备ID
 - APK：`build/app/outputs/flutter-apk/app-debug.apk`。
 - SHA256：`DFCEF6411568A25995F698AF7C65858121716314762729E17A50B442075B0B7D`。
 - 构建仍有 SDK XML v3/v4 工具版本警告，未阻止 APK 生成；同签名覆盖安装无需卸载旧版。
+
+## 视觉精致化、图表可视化、快捷交互与动效升级（2026-12-30）
+
+- 升级整体视觉系统（`app_theme.dart`、`motion.dart`、`visual_widgets.dart`）：20px 柔和圆角卡片与细描边层级、强调色渐变主卡（自动满足 WCAG >= 4.5:1 前景对比度）、碳水/蛋白质/脂肪语义色彩体系、精选 8 款强调色圆点预设与彩色 RGB 滑块、表格等宽数字排版。
+- 新增纯 Flutter SDK 自绘可视化与动效组件：`CalorieRingGauge`（热量进度环）、`AnimatedMacroBar`（彩色营养素进度条）、`MacroSplitBar`（热量占比彩条）、`WeightTrendSparkline`（平滑贝塞尔体重趋势折线 + 较上次变化徽标）、`FadeSlideIn`、`TactilePress`、`SmoothTabSwitcher` 与轻触反馈；全部动效为有限时长并自动尊重系统减少动效设置。
+- 丰富五页核心交互：首页新增「快捷切换今日时段」芯片条（单点切换训练时段或休息日并实时重算四餐目标，支持一键恢复周模板）、连续打卡天数/当月训练徽标、首页直达记体重入口；饮食页集成体重趋势折线与热量环进度；计划页新增 7 天可视化周概览条；日历页新增当月训练/休息/连续打卡统计条；公式弹窗新增实时克数与占比预览卡片。
+- 沿用 SQLite schema version 1（通过 `recentWeights` 查询既有 `weight_entries`），覆盖安装无迁移风险。
+- 格式化、`flutter gen-l10n`（`untranslated_messages.json` 为 `{}`）、`flutter analyze`（No issues found）通过；`flutter test`：**38 项全部通过**。
+- 已检查 `build/qa/home_polished_zh.png`、`build/qa/home_nutrition_zh.png`、`build/qa/diet_polished_zh.png`、`build/qa/accent_dialog_zh.png` 与 `build/qa/calendar_zh.png` 等渲染截图，视觉层级、配色对比度及 150% 大字号适配均正常。
+- `flutter build apk --debug`：成功，474.7 秒；183,930,009 字节，约 175.4 MiB。
+- APK：`build/app/outputs/flutter-apk/app-debug.apk`。
+- SHA256：`E78BD5B5C645516AF4CA46B71077AA0E458B6D7B6D87D0A8A1071F728E8097A9`。

@@ -324,5 +324,59 @@
         "type": "String"
       }
     }
-  }
+  },
+  "accentPresets": "Curated presets",
+  "quickSwitchSlot": "Quick switch today",
+  "streakDays": "{days}-day streak",
+  "@streakDays": {
+    "placeholders": {
+      "days": {
+        "type": "int"
+      }
+    }
+  },
+  "monthTrainingCount": "{count} training",
+  "@monthTrainingCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "monthRestCount": "{count} rest",
+  "@monthRestCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "weightTrendTitle": "Weight trend",
+  "weightDeltaChange": "{delta} kg vs last",
+  "@weightDeltaChange": {
+    "placeholders": {
+      "delta": {
+        "type": "String"
+      }
+    }
+  },
+  "remainingKcal": "{kcal} kcal left",
+  "@remainingKcal": {
+    "placeholders": {
+      "kcal": {
+        "type": "String"
+      }
+    }
+  },
+  "targetReached": "Goal met",
+  "livePreviewTitle": "Live preview ({weight} kg)",
+  "@livePreviewTitle": {
+    "placeholders": {
+      "weight": {
+        "type": "String"
+      }
+    }
+  },
+  "weeklyOverviewTitle": "Week at a glance",
+  "kcalUnit": "kcal"
 }

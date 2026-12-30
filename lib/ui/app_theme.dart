@@ -2,6 +2,32 @@ import 'package:flutter/material.dart';
 
 import '../domain/accent_color.dart';
 
+/// Semantic color tokens for macronutrients and subtle surface hierarchy.
+abstract final class MacroPalette {
+  static const carbs = Color(0xFFD97706);
+  static const carbsSoft = Color(0xFFFEF3C7);
+  static const protein = Color(0xFF0F766E);
+  static const proteinSoft = Color(0xFFCCFBF1);
+  static const fat = Color(0xFF4F46E5);
+  static const fatSoft = Color(0xFFE0E7FF);
+  static const rest = Color(0xFF0284C7);
+  static const restSoft = Color(0xFFE0F2FE);
+  static const canvas = Color(0xFFF2F4F7);
+  static const cardBorder = Color(0xFFE5E9F0);
+}
+
+/// Curated accent presets with strong visual character across light surfaces.
+final List<AccentColor> presetAccentColors = [
+  AccentColor.defaultColor, // #166A58 Forest Teal
+  AccentColor.parse('#0B63CE')!, // Ocean Blue
+  AccentColor.parse('#E05A47')!, // Sunset Coral
+  AccentColor.parse('#4F46E5')!, // Royal Indigo
+  AccentColor.parse('#C26D0A')!, // Warm Amber
+  AccentColor.parse('#BE185D')!, // Berry Rose
+  AccentColor.parse('#2F7D57')!, // Sage Green
+  AccentColor.parse('#334155')!, // Slate Graphite
+];
+
 double contrastRatio(Color first, Color second) {
   final a = first.computeLuminance();
   final b = second.computeLuminance();
@@ -27,7 +53,7 @@ Color readableAccent(Color accent, Color background) {
 
 ThemeData buildAppTheme(AccentColor selected) {
   final accent = Color(selected.argb);
-  const canvas = Color(0xFFF4F5F7);
+  const canvas = MacroPalette.canvas;
   final scheme = ColorScheme.fromSeed(
     seedColor: accent,
     surface: canvas,
@@ -36,54 +62,99 @@ ThemeData buildAppTheme(AccentColor selected) {
   final base = ThemeData(useMaterial3: true, colorScheme: scheme);
   final text = base.textTheme.copyWith(
     headlineLarge: base.textTheme.headlineLarge?.copyWith(
-      fontSize: 32,
+      fontSize: 30,
       fontWeight: FontWeight.w700,
-      height: 1.2,
-      letterSpacing: 0,
+      height: 1.18,
+      letterSpacing: -0.4,
     ),
     headlineSmall: base.textTheme.headlineSmall?.copyWith(
-      fontWeight: FontWeight.w600,
-      height: 1.3,
-      letterSpacing: 0,
+      fontWeight: FontWeight.w700,
+      height: 1.25,
+      letterSpacing: -0.2,
+      fontFeatures: const [FontFeature.tabularFigures()],
     ),
     titleLarge: base.textTheme.titleLarge?.copyWith(
-      fontSize: 20,
-      fontWeight: FontWeight.w600,
-      height: 1.3,
-      letterSpacing: 0,
+      fontSize: 19,
+      fontWeight: FontWeight.w700,
+      height: 1.28,
+      letterSpacing: -0.1,
     ),
     titleMedium: base.textTheme.titleMedium?.copyWith(
       fontWeight: FontWeight.w600,
+      height: 1.35,
     ),
-    bodyLarge: base.textTheme.bodyLarge?.copyWith(height: 1.55),
-    bodyMedium: base.textTheme.bodyMedium?.copyWith(height: 1.5),
+    titleSmall: base.textTheme.titleSmall?.copyWith(
+      fontWeight: FontWeight.w600,
+      height: 1.35,
+    ),
+    bodyLarge: base.textTheme.bodyLarge?.copyWith(height: 1.5),
+    bodyMedium: base.textTheme.bodyMedium?.copyWith(height: 1.45),
+    labelLarge: base.textTheme.labelLarge?.copyWith(
+      fontWeight: FontWeight.w600,
+      letterSpacing: 0.1,
+    ),
   );
   return base.copyWith(
     textTheme: text,
     scaffoldBackgroundColor: canvas,
     appBarTheme: AppBarTheme(
       backgroundColor: canvas,
+      surfaceTintColor: Colors.transparent,
       scrolledUnderElevation: 0,
       centerTitle: false,
-      titleTextStyle: text.titleLarge?.copyWith(color: scheme.onSurface),
+      titleTextStyle: text.titleLarge?.copyWith(
+        fontSize: 21,
+        color: scheme.onSurface,
+      ),
     ),
     cardTheme: CardThemeData(
       color: Colors.white,
       elevation: 0,
       margin: EdgeInsets.zero,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: const BorderSide(color: MacroPalette.cardBorder, width: 1),
+      ),
+    ),
+    dialogTheme: DialogThemeData(
+      backgroundColor: Colors.white,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+    ),
+    snackBarTheme: SnackBarThemeData(
+      behavior: SnackBarBehavior.floating,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
     ),
     navigationBarTheme: NavigationBarThemeData(
       backgroundColor: Colors.white,
+      surfaceTintColor: Colors.transparent,
       elevation: 0,
       indicatorColor: scheme.primaryContainer,
-      labelTextStyle: WidgetStatePropertyAll(
-        text.labelSmall?.copyWith(
+      indicatorShape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+      ),
+      labelTextStyle: WidgetStateProperty.resolveWith(
+        (states) => text.labelSmall?.copyWith(
           fontSize: 11,
-          fontWeight: FontWeight.w600,
-          color: scheme.onSurface,
+          fontWeight: states.contains(WidgetState.selected)
+              ? FontWeight.w700
+              : FontWeight.w500,
+          color: states.contains(WidgetState.selected)
+              ? ink
+              : scheme.onSurfaceVariant,
         ),
       ),
+    ),
+    chipTheme: base.chipTheme.copyWith(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      side: const BorderSide(color: MacroPalette.cardBorder),
+      selectedColor: scheme.primaryContainer,
+      checkmarkColor: ink,
+    ),
+    progressIndicatorTheme: ProgressIndicatorThemeData(
+      color: ink,
+      linearTrackColor: MacroPalette.cardBorder,
+      borderRadius: BorderRadius.circular(999),
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
@@ -91,33 +162,36 @@ ThemeData buildAppTheme(AccentColor selected) {
       border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
-        borderSide: BorderSide(color: scheme.outlineVariant),
+        borderSide: const BorderSide(color: MacroPalette.cardBorder),
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
         borderSide: BorderSide(color: ink, width: 2),
       ),
-      floatingLabelStyle: TextStyle(color: ink),
+      floatingLabelStyle: TextStyle(color: ink, fontWeight: FontWeight.w600),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        minimumSize: const Size(48, 50),
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+        minimumSize: const Size(48, 48),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        elevation: 0,
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
         foregroundColor: ink,
-        minimumSize: const Size(48, 50),
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+        side: BorderSide(color: ink.withValues(alpha: 0.35)),
+        minimumSize: const Size(48, 48),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       ),
     ),
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
         foregroundColor: ink,
-        minimumSize: const Size(48, 48),
+        minimumSize: const Size(48, 44),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
     ),
     sliderTheme: SliderThemeData(

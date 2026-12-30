@@ -11,6 +11,7 @@ import '../domain/models.dart';
 abstract interface class RecordStore {
   Future<void> initialize();
   Future<WeightEntry?> latestWeight();
+  Future<List<WeightEntry>> recentWeights({int limit = 14});
   Future<WeightEntry?> weightFor(String date);
   Future<void> saveWeight(WeightEntry entry);
   Future<List<TrainingPlan>> plans();
@@ -149,6 +150,16 @@ class LocalRecordStore implements RecordStore {
       limit: 1,
     );
     return rows.isEmpty ? null : _weight(rows.single);
+  }
+
+  @override
+  Future<List<WeightEntry>> recentWeights({int limit = 14}) async {
+    final rows = await _database.query(
+      'weight_entries',
+      orderBy: 'local_date DESC',
+      limit: limit,
+    );
+    return rows.reversed.map(_weight).toList();
   }
 
   @override

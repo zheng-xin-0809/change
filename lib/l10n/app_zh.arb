@@ -310,5 +310,59 @@
         "type": "String"
       }
     }
-  }
+  },
+  "accentPresets": "精选配色",
+  "quickSwitchSlot": "快捷切换今日时段",
+  "streakDays": "连续 {days} 天",
+  "@streakDays": {
+    "placeholders": {
+      "days": {
+        "type": "int"
+      }
+    }
+  },
+  "monthTrainingCount": "训练 {count} 天",
+  "@monthTrainingCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "monthRestCount": "休息 {count} 天",
+  "@monthRestCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "weightTrendTitle": "体重趋势",
+  "weightDeltaChange": "较上次 {delta} kg",
+  "@weightDeltaChange": {
+    "placeholders": {
+      "delta": {
+        "type": "String"
+      }
+    }
+  },
+  "remainingKcal": "剩余 {kcal} 千卡",
+  "@remainingKcal": {
+    "placeholders": {
+      "kcal": {
+        "type": "String"
+      }
+    }
+  },
+  "targetReached": "已达标",
+  "livePreviewTitle": "实时预览（按 {weight} kg）",
+  "@livePreviewTitle": {
+    "placeholders": {
+      "weight": {
+        "type": "String"
+      }
+    }
+  },
+  "weeklyOverviewTitle": "一周概览",
+  "kcalUnit": "千卡"
 }

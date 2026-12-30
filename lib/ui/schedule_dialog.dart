@@ -13,20 +13,26 @@ class ScheduleDialog extends StatefulWidget {
     this.weekday,
     this.date,
     this.initial,
+    this.presetKind,
+    this.presetTime,
   });
   final AppController controller;
   final String title;
   final int? weekday;
   final String? date;
   final DaySchedule? initial;
+  final DayKind? presetKind;
+  final TrainingTime? presetTime;
 
   @override
   State<ScheduleDialog> createState() => _ScheduleDialogState();
 }
 
 class _ScheduleDialogState extends State<ScheduleDialog> {
-  late DayKind _kind = widget.initial?.kind ?? DayKind.rest;
-  late TrainingTime _time = widget.initial?.time ?? TrainingTime.afterBreakfast;
+  late DayKind _kind =
+      widget.presetKind ?? widget.initial?.kind ?? DayKind.rest;
+  late TrainingTime _time =
+      widget.presetTime ?? widget.initial?.time ?? TrainingTime.afterBreakfast;
   late final Set<BodyPart> _parts = {...?widget.initial?.bodyParts};
   bool _saving = false;
   bool _invalidParts = false;

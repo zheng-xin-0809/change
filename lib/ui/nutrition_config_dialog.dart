@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../domain/models.dart';
 import '../domain/nutrition_config.dart';
 import '../l10n/app_localizations.dart';
+import '../services/calculation_service.dart';
 import 'app_controller.dart';
+import 'app_theme.dart';
 import 'labels.dart';
+import 'visual_widgets.dart';
 
 class NutritionConfigDialog extends StatefulWidget {
   const NutritionConfigDialog({
@@ -150,11 +154,26 @@ class _NutritionConfigDialogState extends State<NutritionConfigDialog> {
       );
       return;
     }
+    HapticFeedback.selectionClick();
     setState(() {
       _scenario = next;
       _error = null;
       _loadScenarioToFields(next);
     });
+  }
+
+  MacroTargets? _previewDaily(double weightKg) {
+    final isRest = _scenario == AllocationScenario.rest;
+    final c = _parseRate(isRest ? _rCarbs.text : _tCarbs.text);
+    final p = _parseRate(isRest ? _rProtein.text : _tProtein.text);
+    final f = _parseRate(isRest ? _rFat.text : _tFat.text);
+    if (c == null || p == null || f == null) return null;
+    double r1(double v) => (v * 10).round() / 10;
+    return MacroTargets(
+      carbsG: r1(weightKg * c),
+      proteinG: r1(weightKg * p),
+      fatG: r1(weightKg * f),
+    );
   }
 
   void _resetDefaults() {
@@ -281,6 +300,8 @@ class _NutritionConfigDialogState extends State<NutritionConfigDialog> {
     final totals = _currentTotals();
     final totalsValid =
         totals.carbs == 100 && totals.protein == 100 && totals.fat == 100;
+    final previewWeight = widget.controller.latest?.kilograms ?? 70.0;
+    final previewDaily = _previewDaily(previewWeight);
 
     return PopScope(
       canPop: !_saving,
@@ -293,6 +314,36 @@ class _NutritionConfigDialogState extends State<NutritionConfigDialog> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(l.nutritionFormulaHelp),
+              if (previewDaily != null) ...[
+                const SizedBox(height: 14),
+                Container(
+                  key: const ValueKey('formula_live_preview'),
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: MacroPalette.canvas,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: MacroPalette.cardBorder),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${l.livePreviewTitle(formatMacroNumber(l, previewWeight))} · ${scenarioLabel(l, _scenario)}',
+                        style: theme.textTheme.labelLarge,
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        '${caloriesSummaryLabel(l, previewDaily)} · ${macrosSummaryLabel(l, previewDaily)}',
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      MacroSplitBar(targets: previewDaily),
+                    ],
+                  ),
+                ),
+              ],
               const SizedBox(height: 16),
               Text(l.trainingDayRates, style: theme.textTheme.titleMedium),
               const SizedBox(height: 8),

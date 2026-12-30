@@ -151,6 +151,15 @@ class MemoryRecordStore implements RecordStore {
   }
 
   @override
+  Future<List<WeightEntry>> recentWeights({int limit = 14}) async {
+    final sorted = weights.keys.toList()..sort();
+    final slice = sorted.length > limit
+        ? sorted.sublist(sorted.length - limit)
+        : sorted;
+    return slice.map((key) => weights[key]!).toList();
+  }
+
+  @override
   Future<WeightEntry?> weightFor(String date) async => weights[date];
   @override
   Future<void> saveWeight(WeightEntry entry) async {

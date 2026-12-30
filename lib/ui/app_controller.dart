@@ -43,6 +43,12 @@ class AppController extends ChangeNotifier {
   final CalculationService calculation;
   LanguageMode languageMode = LanguageMode.system;
   WeightEntry? latest;
+  List<WeightEntry> _weightHistory = const [];
+  List<WeightEntry> get weightHistory => List.unmodifiable(_weightHistory);
+  double? get latestWeightDelta => _weightHistory.length < 2
+      ? null
+      : _weightHistory.last.kilograms -
+            _weightHistory[_weightHistory.length - 2].kilograms;
   bool ready = false;
   bool loading = false;
   bool startupFailed = false;
@@ -61,6 +67,38 @@ class AppController extends ChangeNotifier {
   bool savingMeal = false;
   CheckIn? checkInFor(String date) => _checkIns[date];
   List<CheckIn> get checkIns => List.unmodifiable(_checkIns.values);
+
+  /// Consecutive days checked in up to today (or yesterday if today not yet done).
+  int get currentStreak {
+    if (_checkIns.isEmpty) return 0;
+    final today = DateTime(now().year, now().month, now().day);
+    var cursor = _checkIns.containsKey(localDateKey(today))
+        ? today
+        : today.subtract(const Duration(days: 1));
+    var streak = 0;
+    while (_checkIns.containsKey(localDateKey(cursor))) {
+      streak++;
+      cursor = cursor.subtract(const Duration(days: 1));
+    }
+    return streak;
+  }
+
+  ({int training, int rest}) monthCheckInCounts(int year, int month) {
+    var training = 0;
+    var rest = 0;
+    for (final entry in _checkIns.values) {
+      final d = DateTime.parse(entry.date);
+      if (d.year == year && d.month == month) {
+        if (entry.kind == DayKind.training) {
+          training++;
+        } else {
+          rest++;
+        }
+      }
+    }
+    return (training: training, rest: rest);
+  }
+
   DaySchedule? weeklySchedule(int weekday) => _weekly[activePlan?.id]
       ?.where((day) => day.weekday == weekday)
       .firstOrNull
@@ -133,6 +171,7 @@ class AppController extends ChangeNotifier {
       nutritionConfig = await nutritionConfigStore.read();
       await records.initialize();
       latest = await records.latestWeight();
+      _weightHistory = await records.recentWeights();
       _plans = await records.plans();
       _weekly.clear();
       for (final plan in _plans) {
@@ -177,6 +216,7 @@ class AppController extends ChangeNotifier {
     if (latest == null || entry.date.compareTo(latest!.date) >= 0) {
       latest = entry;
     }
+    _weightHistory = await records.recentWeights();
     notifyListeners();
   }
 

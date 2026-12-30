@@ -47,6 +47,10 @@ void main() {
       expect((await store.latestWeight())!.kilograms, 66.2);
       expect((await store.weightFor('2026-10-06'))!.kilograms, 67);
       expect(await store.weightFor('2026-10-08'), isNull);
+      final recent = await store.recentWeights(limit: 5);
+      expect(recent.map((e) => e.date), ['2026-10-06', '2026-10-07']);
+      expect(recent.map((e) => e.kilograms), [67, 66.2]);
+      expect((await store.recentWeights(limit: 1)).single.date, '2026-10-07');
       expect(store.mediaDirectory!.existsSync(), isTrue);
       final db = await databaseFactoryFfi.openDatabase(path);
       expect(await db.getVersion(), LocalRecordStore.schemaVersion);

@@ -899,4 +899,121 @@ void main() {
       },
     );
   }
+
+  testWidgets(
+    'home quick slot switcher, weight trend sparkline, streaks and preset swatches work',
+    (tester) async {
+      final records = MemoryRecordStore();
+      final accents = MemoryAccentStore();
+      final clock = DateTime(2026, 10, 12, 9);
+      final key = GlobalKey();
+      final controller = await start(
+        tester,
+        records: records,
+        accents: accents,
+        now: () => clock,
+        imageKey: key,
+      );
+      await controller.saveWeight(
+        const WeightEntry(date: '2026-10-10', kilograms: 70.8),
+      );
+      await controller.saveWeight(
+        const WeightEntry(date: '2026-10-11', kilograms: 70.4),
+      );
+      await controller.saveWeight(
+        const WeightEntry(date: '2026-10-12', kilograms: 70.0),
+      );
+      await controller.createPlan('推拉腿');
+      await controller.saveWeeklySchedule(
+        clock.weekday,
+        const DaySchedule(
+          kind: DayKind.training,
+          time: TrainingTime.beforeLunch,
+          bodyParts: [BodyPart.chest, BodyPart.upperArms],
+        ),
+      );
+      await controller.saveDateSchedule(
+        '2026-10-11',
+        const DaySchedule(kind: DayKind.rest),
+      );
+      await controller.completeDate('2026-10-11');
+      await controller.completeDate('2026-10-12');
+      await controller.saveMeal(
+        const MealEntry(
+          id: '',
+          date: '2026-10-12',
+          type: MealType.breakfast,
+          foodName: '燕麦鸡蛋',
+          carbsG: 52.5,
+          proteinG: 35,
+          fatG: 16.8,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Streak pill and Hero card render cleanly.
+      expect(find.byKey(const ValueKey('home_streak_pill')), findsOneWidget);
+      expect(controller.currentStreak, 2);
+      expect(controller.latestWeightDelta, closeTo(-0.4, 0.001));
+      await snapshot(tester, key, 'home_polished_zh');
+
+      // Quick one-tap switch from beforeLunch to afterBreakfast keeps body parts.
+      await reveal(
+        tester,
+        find.byKey(const ValueKey('home_slot_after_breakfast')),
+      );
+      await tester.tap(find.byKey(const ValueKey('home_slot_after_breakfast')));
+      await tester.pumpAndSettle();
+      expect(
+        controller.scheduleForDate('2026-10-12')!.time,
+        TrainingTime.afterBreakfast,
+      );
+      expect(controller.hasOverride('2026-10-12'), isTrue);
+
+      // Quick one-tap switch to rest recalculates targets immediately.
+      await tester.tap(find.byKey(const ValueKey('home_slot_rest')));
+      await tester.pumpAndSettle();
+      expect(controller.scheduleForDate('2026-10-12')!.kind, DayKind.rest);
+
+      // Restore weekly schedule right from Home.
+      await reveal(tester, find.byKey(const ValueKey('home_restore_today')));
+      await tester.tap(find.byKey(const ValueKey('home_restore_today')));
+      await tester.pumpAndSettle();
+      expect(controller.hasOverride('2026-10-12'), isFalse);
+
+      // Check Diet polished layout with weight sparkline and calorie ring.
+      await tester.tap(find.byKey(const ValueKey('nav_2')));
+      await tester.pumpAndSettle();
+      await snapshot(tester, key, 'diet_polished_zh');
+
+      // Check Plans 7-day mini strip and Calendar monthly summary pills.
+      await tester.tap(find.byKey(const ValueKey('nav_1')));
+      await tester.pumpAndSettle();
+      await reveal(tester, find.byKey(const ValueKey('week_pill_1')));
+      expect(find.byKey(const ValueKey('week_pill_1')), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('nav_3')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('calendar_month_training')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('calendar_month_rest')), findsOneWidget);
+
+      // Check curated accent preset swatch selection in Settings.
+      await tester.tap(find.byKey(const ValueKey('nav_4')));
+      await tester.pumpAndSettle();
+      await reveal(tester, find.byKey(const ValueKey('edit_accent')));
+      await tester.tap(find.byKey(const ValueKey('edit_accent')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('swatch_#0B63CE')));
+      await tester.pumpAndSettle();
+      await snapshot(tester, key, 'accent_dialog_zh');
+      await tester.tap(find.byKey(const ValueKey('save_accent')));
+      await tester.pumpAndSettle();
+      expect(controller.accentColor.hex, '#0B63CE');
+      expect(accents.color.hex, '#0B63CE');
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
