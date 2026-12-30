@@ -203,6 +203,13 @@ class WeightEntry {
   final double kilograms;
 }
 
+double validatedWeightKg(double value) {
+  if (!value.isFinite || value <= 0 || value > 500) {
+    throw ArgumentError('Weight must be between 0 and 500 kg');
+  }
+  return value;
+}
+
 class CheckIn {
   const CheckIn({
     required this.date,

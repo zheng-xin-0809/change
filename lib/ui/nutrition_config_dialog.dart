@@ -168,15 +168,46 @@ class _NutritionConfigDialogState extends State<NutritionConfigDialog> {
     final p = _parseRate(isRest ? _rProtein.text : _tProtein.text);
     final f = _parseRate(isRest ? _rFat.text : _tFat.text);
     if (c == null || p == null || f == null) return null;
-    double r1(double v) => (v * 10).round() / 10;
-    return MacroTargets(
-      carbsG: r1(weightKg * c),
-      proteinG: r1(weightKg * p),
-      fatG: r1(weightKg * f),
+    final rates = MacroRates(carbsPerKg: c, proteinPerKg: p, fatPerKg: f);
+    final config = NutritionConfig(
+      trainingRates: isRest ? NutritionConfig.defaults.trainingRates : rates,
+      restRates: isRest ? rates : NutritionConfig.defaults.restRates,
+      splits: NutritionConfig.defaults.splits,
     );
+    final schedule = switch (_scenario) {
+      AllocationScenario.rest => const DaySchedule(kind: DayKind.rest),
+      AllocationScenario.afterBreakfast => const DaySchedule(
+        kind: DayKind.training,
+        time: TrainingTime.afterBreakfast,
+        bodyParts: [BodyPart.chest],
+      ),
+      AllocationScenario.beforeLunch => const DaySchedule(
+        kind: DayKind.training,
+        time: TrainingTime.beforeLunch,
+        bodyParts: [BodyPart.chest],
+      ),
+      AllocationScenario.beforeDinner => const DaySchedule(
+        kind: DayKind.training,
+        time: TrainingTime.beforeDinner,
+        bodyParts: [BodyPart.chest],
+      ),
+      AllocationScenario.afterDinner => const DaySchedule(
+        kind: DayKind.training,
+        time: TrainingTime.afterDinner,
+        bodyParts: [BodyPart.chest],
+      ),
+    };
+    return const ConfigurableCalculationService()
+        .calculateForSchedule(
+          weightKg: weightKg,
+          schedule: schedule,
+          config: config,
+        )
+        .daily;
   }
 
   void _resetDefaults() {
+    HapticFeedback.selectionClick();
     final d = NutritionConfig.defaults;
     setState(() {
       _tCarbs.text = _fmtRate(d.trainingRates.carbsPerKg);
@@ -254,9 +285,12 @@ class _NutritionConfigDialogState extends State<NutritionConfigDialog> {
     try {
       await widget.controller.setNutritionConfig(config);
       if (!mounted) return;
+      final message = l.nutritionFormulaSaved;
       final messenger = ScaffoldMessenger.of(context);
       Navigator.of(context).pop();
-      messenger.showSnackBar(SnackBar(content: Text(l.nutritionFormulaSaved)));
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(message)));
     } catch (_) {
       if (mounted) {
         setState(() {
@@ -276,6 +310,7 @@ class _NutritionConfigDialogState extends State<NutritionConfigDialog> {
     controller: controller,
     enabled: !_saving,
     keyboardType: const TextInputType.numberWithOptions(decimal: true),
+    textInputAction: TextInputAction.next,
     decoration: InputDecoration(labelText: label, isDense: true),
     onChanged: (_) => setState(() => _error = null),
   );
@@ -289,14 +324,46 @@ class _NutritionConfigDialogState extends State<NutritionConfigDialog> {
     controller: controller,
     enabled: !_saving,
     keyboardType: TextInputType.number,
+    textInputAction: TextInputAction.next,
     decoration: InputDecoration(labelText: label, isDense: true),
     onChanged: (_) => setState(() => _error = null),
+  );
+
+  Widget _errorBanner(ThemeData theme, {Key? bannerKey}) => Container(
+    key: bannerKey,
+    width: double.infinity,
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+    decoration: BoxDecoration(
+      color: theme.colorScheme.errorContainer,
+      borderRadius: BorderRadius.circular(12),
+    ),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(
+          Icons.error_outline_rounded,
+          size: 18,
+          color: theme.colorScheme.onErrorContainer,
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            _error!,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onErrorContainer,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ],
+    ),
   );
 
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final theme = Theme.of(context);
+    final surface = AppSurfacePalette.of(context);
     final totals = _currentTotals();
     final totalsValid =
         totals.carbs == 100 && totals.protein == 100 && totals.fat == 100;
@@ -306,6 +373,7 @@ class _NutritionConfigDialogState extends State<NutritionConfigDialog> {
     return PopScope(
       canPop: !_saving,
       child: AlertDialog(
+        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
         title: Text(l.nutritionFormulaTitle),
         scrollable: true,
         content: SizedBox(
@@ -320,9 +388,9 @@ class _NutritionConfigDialogState extends State<NutritionConfigDialog> {
                   key: const ValueKey('formula_live_preview'),
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
-                    color: MacroPalette.canvas,
+                    color: surface.cardSubtle,
                     borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: MacroPalette.cardBorder),
+                    border: Border.all(color: surface.border),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -342,6 +410,13 @@ class _NutritionConfigDialogState extends State<NutritionConfigDialog> {
                       MacroSplitBar(targets: previewDaily),
                     ],
                   ),
+                ),
+              ],
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                _errorBanner(
+                  theme,
+                  bannerKey: const ValueKey('nutrition_config_error'),
                 ),
               ],
               const SizedBox(height: 16),
@@ -434,14 +509,20 @@ class _NutritionConfigDialogState extends State<NutritionConfigDialog> {
                 ),
                 const SizedBox(height: 12),
               ],
-              if (_error != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Text(
-                    _error!,
-                    style: TextStyle(color: theme.colorScheme.error),
-                  ),
+              if (_error != null) ...[
+                const SizedBox(height: 4),
+                _errorBanner(theme),
+                const SizedBox(height: 8),
+              ],
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  key: const ValueKey('reset_nutrition_config'),
+                  onPressed: _saving ? null : _resetDefaults,
+                  icon: const Icon(Icons.restart_alt_rounded, size: 18),
+                  label: Text(l.resetDefaults),
                 ),
+              ),
               if (_saving)
                 const Padding(
                   padding: EdgeInsets.only(top: 12),
@@ -451,11 +532,6 @@ class _NutritionConfigDialogState extends State<NutritionConfigDialog> {
           ),
         ),
         actions: [
-          TextButton(
-            key: const ValueKey('reset_nutrition_config'),
-            onPressed: _saving ? null : _resetDefaults,
-            child: Text(l.resetDefaults),
-          ),
           TextButton(
             key: const ValueKey('cancel_nutrition_config'),
             onPressed: _saving ? null : () => Navigator.of(context).pop(),

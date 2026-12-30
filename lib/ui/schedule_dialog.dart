@@ -65,10 +65,12 @@ class _ScheduleDialogState extends State<ScheduleDialog> {
         await widget.controller.saveWeeklySchedule(widget.weekday!, schedule);
       }
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppLocalizations.of(context).scheduleSaved)),
-      );
+      final message = AppLocalizations.of(context).scheduleSaved;
+      final messenger = ScaffoldMessenger.of(context);
       Navigator.of(context).pop();
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(message)));
     } catch (_) {
       if (mounted) {
         setState(() {

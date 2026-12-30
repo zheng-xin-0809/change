@@ -109,3 +109,16 @@ python tools/dev.py integration -d 设备ID
 - `flutter build apk --debug`：成功，474.7 秒；183,930,009 字节，约 175.4 MiB。
 - APK：`build/app/outputs/flutter-apk/app-debug.apk`。
 - SHA256：`E78BD5B5C645516AF4CA46B71077AA0E458B6D7B6D87D0A8A1071F728E8097A9`。
+
+## 多智能体深度迭代：深色模式、常用食物、复制昨日、左滑撤销与全面打磨（2026-12-30）
+
+- 通过 3 路并行评审（UI/动效、健身日常交互、架构/边界）+ 3 路并行模块开发 + 视觉 QA 复查完成整轮迭代，保持 SQLite `schemaVersion = 1` 零迁移兼容。
+- **自适应深浅色模式**：新增 `LocalThemeModeStore`（`SharedPreferencesAsync` 持久化 `system/light/dark`）、顶栏快速明暗切换按钮、设置页单行高对比度 `SegmentedButton` 与 `AppSurfacePalette` ThemeExtension；修复浅色模式橙色/蓝色胶囊对比度至 WCAG AA >= 4.5:1，修复暗色模式 `readableAccent` 亮度自适应，缓存 `ThemeData` 避免重复构建。
+- **零阻力日常饮食交互**：录餐弹窗新增基于既有 `meal_entries` 频次统计的「常用食物快选」芯片、实时热量与本餐剩余宏量预览以及智能「按剩余目标填入」；首页四餐支持直接点开录餐并展示三宏量动画进度；饮食页新增「一键复制昨日餐食（含撤销）」及餐食左滑/点击删除「撤销」恢复。
+- **可视化与动效打磨**：接入 `AnimatedMetricText` 滚动数字、`CalorieRingGauge` 渐变弧与超标提醒、`WeightTrendSparkline` 虚线参考线与本地化单位、Interval 级联错落入场、方向感知横向切页动效、消除 SnackBar 堆叠与黑边、修复计划页 7 天概览条周日换行及首页热量环 360px 排版、补齐无障碍 `Semantics` 与 48dp 触控区。
+- **P0/P1 边界修复**：限制体重上限（<= 500 kg）防止溢出崩溃、修复夏令时日期增减与连续打卡计算、修复非当日餐食缓存一致性与并发切日竞态、统一达标阈值（95%）、清理浮点精度噪声与体重 0 变化中性图标。
+- 格式化、`flutter gen-l10n`（`untranslated_messages.json` 为 `{}`）、`flutter analyze`（No issues found）通过；`flutter test`：**41 项全部通过**。
+- 已完成浅色、深色与 150% 大字号共 12 张截图的视觉 QA 复查与收尾验证。
+- `flutter build apk --debug`：成功，105.8 秒；183,985,182 字节，约 175.5 MiB。
+- APK：`build/app/outputs/flutter-apk/app-debug.apk`。
+- SHA256：`0A0BB317B41C7C87537E686E9819F5B1D149B462DA538AAE767F8C8CA6C9370F`。

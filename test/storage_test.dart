@@ -70,7 +70,14 @@ void main() {
       await store.saveWeight(
         const WeightEntry(date: '2026-10-07', kilograms: 65),
       );
-      for (final value in [0.0, -1.0, double.nan, double.infinity]) {
+      for (final value in [
+        0.0,
+        -1.0,
+        500.1,
+        1e308,
+        double.nan,
+        double.infinity,
+      ]) {
         await expectLater(
           store.saveWeight(WeightEntry(date: '2026-10-07', kilograms: value)),
           throwsArgumentError,
@@ -603,6 +610,48 @@ void main() {
       await store.deleteMeal(first.id);
       expect(await store.mealsForDate('2026-10-12'), isEmpty);
       expect(await store.mealsForDate('2026-10-13'), hasLength(1));
+
+      // Batch save, frequent foods priority & batch delete.
+      final batch = await store.saveMealsBatch(const [
+        MealEntry(
+          id: '',
+          date: '2026-10-14',
+          type: MealType.breakfast,
+          foodName: '牛奶燕麦',
+          carbsG: 45,
+          proteinG: 20,
+          fatG: 8,
+        ),
+        MealEntry(
+          id: '',
+          date: '2026-10-15',
+          type: MealType.breakfast,
+          foodName: '牛奶燕麦',
+          carbsG: 45,
+          proteinG: 20,
+          fatG: 8,
+        ),
+        MealEntry(
+          id: '',
+          date: '2026-10-15',
+          type: MealType.postWorkout,
+          foodName: '乳清蛋白香蕉',
+          carbsG: 30,
+          proteinG: 25,
+          fatG: 2,
+        ),
+      ]);
+      expect(batch, hasLength(3));
+      final breakfastTop = await store.frequentFoods(
+        type: MealType.breakfast,
+        limit: 3,
+      );
+      expect(breakfastTop.first.foodName, '牛奶燕麦');
+      expect(breakfastTop.length, greaterThanOrEqualTo(2));
+
+      await store.deleteMealsBatch(batch.map((e) => e.id).toList());
+      expect(await store.mealsForDate('2026-10-14'), isEmpty);
+      expect(await store.mealsForDate('2026-10-15'), isEmpty);
     },
   );
 }

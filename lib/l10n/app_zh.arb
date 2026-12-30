@@ -364,5 +364,70 @@
     }
   },
   "weeklyOverviewTitle": "一周概览",
-  "kcalUnit": "千卡"
+  "kcalUnit": "千卡",
+  "themeTitle": "外观主题",
+  "themeSystem": "跟随系统",
+  "themeLight": "浅色",
+  "themeDark": "深色",
+  "themeHelp": "切换深色或浅色外观，跟随系统会自动适配手机设置。",
+  "toggleThemeTooltip": "切换浅色/深色外观",
+  "frequentFoodsTitle": "常用食物快选",
+  "mealLiveCalories": "本条约 {kcal} 千卡",
+  "@mealLiveCalories": {
+    "placeholders": {
+      "kcal": {
+        "type": "String"
+      }
+    }
+  },
+  "mealRemainingPreview": "本餐还差：碳水 {carbs}g · 蛋白质 {protein}g · 脂肪 {fat}g",
+  "@mealRemainingPreview": {
+    "placeholders": {
+      "carbs": {
+        "type": "String"
+      },
+      "protein": {
+        "type": "String"
+      },
+      "fat": {
+        "type": "String"
+      }
+    }
+  },
+  "fillRemainingTarget": "按剩余目标填入",
+  "copyYesterdayMeals": "复制昨日餐食（{count} 条 · {kcal} 千卡）",
+  "@copyYesterdayMeals": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "kcal": {
+        "type": "String"
+      }
+    }
+  },
+  "mealsCopied": "已复制昨日餐食",
+  "undo": "撤销",
+  "weightInvalidRange": "请输入 0 到 500 千克之间的有效体重",
+  "weightUnchanged": "与上次持平",
+  "overTargetKcal": "超出 {kcal} 千卡",
+  "@overTargetKcal": {
+    "placeholders": {
+      "kcal": {
+        "type": "String"
+      }
+    }
+  },
+  "weightRangeLabel": "{min}–{max} 千克",
+  "@weightRangeLabel": {
+    "placeholders": {
+      "min": {
+        "type": "String"
+      },
+      "max": {
+        "type": "String"
+      }
+    }
+  },
+  "swipeToDeleteHint": "左滑或点垃圾桶可删除，支持撤销"
 }

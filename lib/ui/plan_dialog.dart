@@ -52,7 +52,9 @@ class _PlanDialogState extends State<PlanDialog> {
       final message = widget.deleting ? l.planDeleted : l.planSaved;
       final messenger = ScaffoldMessenger.of(context);
       Navigator.pop(context);
-      messenger.showSnackBar(SnackBar(content: Text(message)));
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(message)));
     } catch (_) {
       if (mounted) {
         setState(() {

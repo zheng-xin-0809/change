@@ -1,9 +1,10 @@
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
 
 import '../data/accent_store.dart';
 import '../data/language_store.dart';
 import '../data/local_record_store.dart';
 import '../data/nutrition_config_store.dart';
+import '../data/theme_store.dart';
 import '../domain/accent_color.dart';
 import '../domain/models.dart';
 import '../domain/nutrition_config.dart';
@@ -20,35 +21,56 @@ class _FallbackNutritionConfigStore implements NutritionConfigStore {
   }
 }
 
+class _FallbackThemeModeStore implements ThemeModeStore {
+  ThemeMode _mode = ThemeMode.system;
+  @override
+  Future<ThemeMode> read() async => _mode;
+  @override
+  Future<void> write(ThemeMode mode) async {
+    _mode = mode;
+  }
+}
+
 class AppController extends ChangeNotifier {
   AppController({
     required this.languageStore,
     required this.records,
     required this.accentStore,
     NutritionConfigStore? nutritionConfigStore,
+    ThemeModeStore? themeModeStore,
     this.calculation = const ConfigurableCalculationService(),
     DateTime Function()? now,
   }) : nutritionConfigStore =
            nutritionConfigStore ?? _FallbackNutritionConfigStore(),
+       themeModeStore = themeModeStore ?? _FallbackThemeModeStore(),
        now = now ?? DateTime.now;
   final DateTime Function() now;
   final LanguageStore languageStore;
   final RecordStore records;
   final AccentStore accentStore;
   final NutritionConfigStore nutritionConfigStore;
+  final ThemeModeStore themeModeStore;
   AccentColor accentColor = AccentColor.defaultColor;
   bool savingAccent = false;
+  ThemeMode themeMode = ThemeMode.system;
+  bool savingThemeMode = false;
   NutritionConfig nutritionConfig = NutritionConfig.defaults;
   bool savingNutritionConfig = false;
   final CalculationService calculation;
   LanguageMode languageMode = LanguageMode.system;
   WeightEntry? latest;
+  bool savingWeight = false;
   List<WeightEntry> _weightHistory = const [];
   List<WeightEntry> get weightHistory => List.unmodifiable(_weightHistory);
-  double? get latestWeightDelta => _weightHistory.length < 2
-      ? null
-      : _weightHistory.last.kilograms -
-            _weightHistory[_weightHistory.length - 2].kilograms;
+  double? get latestWeightDelta {
+    if (_weightHistory.length < 2) return null;
+    final diff =
+        _weightHistory.last.kilograms -
+        _weightHistory[_weightHistory.length - 2].kilograms;
+    final rounded = (diff * 10).round() / 10;
+    return rounded == 0 ? 0.0 : rounded;
+  }
+
   bool ready = false;
   bool loading = false;
   bool startupFailed = false;
@@ -71,14 +93,15 @@ class AppController extends ChangeNotifier {
   /// Consecutive days checked in up to today (or yesterday if today not yet done).
   int get currentStreak {
     if (_checkIns.isEmpty) return 0;
-    final today = DateTime(now().year, now().month, now().day);
+    final current = now();
+    final today = DateTime(current.year, current.month, current.day);
     var cursor = _checkIns.containsKey(localDateKey(today))
         ? today
-        : today.subtract(const Duration(days: 1));
+        : DateTime(today.year, today.month, today.day - 1);
     var streak = 0;
     while (_checkIns.containsKey(localDateKey(cursor))) {
       streak++;
-      cursor = cursor.subtract(const Duration(days: 1));
+      cursor = DateTime(cursor.year, cursor.month, cursor.day - 1);
     }
     return streak;
   }
@@ -106,6 +129,8 @@ class AppController extends ChangeNotifier {
   bool hasOverride(String date) => _overrides.containsKey(date);
   DaySchedule? scheduleForDate(String date) =>
       _overrides[date] ?? weeklySchedule(validatedLocalDate(date).weekday);
+
+  bool hasMealsLoaded(String date) => _mealsByDate.containsKey(date);
 
   List<MealEntry> mealsForDate(String date) =>
       List.unmodifiable(_mealsByDate[date] ?? const []);
@@ -168,6 +193,7 @@ class AppController extends ChangeNotifier {
     try {
       languageMode = await languageStore.read();
       accentColor = await accentStore.read();
+      themeMode = await themeModeStore.read();
       nutritionConfig = await nutritionConfigStore.read();
       await records.initialize();
       latest = await records.latestWeight();
@@ -186,8 +212,13 @@ class AppController extends ChangeNotifier {
         _checkIns[entry.date] = entry;
       }
       _mealsByDate.clear();
-      final today = localDateKey(now());
+      final current = now();
+      final today = localDateKey(current);
+      final yesterday = localDateKey(
+        DateTime(current.year, current.month, current.day - 1),
+      );
       _mealsByDate[today] = await records.mealsForDate(today);
+      _mealsByDate[yesterday] = await records.mealsForDate(yesterday);
       ready = true;
     } catch (_) {
       startupFailed = true;
@@ -212,12 +243,22 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> saveWeight(WeightEntry entry) async {
-    await records.saveWeight(entry);
-    if (latest == null || entry.date.compareTo(latest!.date) >= 0) {
-      latest = entry;
-    }
-    _weightHistory = await records.recentWeights();
+    validatedLocalDate(entry.date);
+    validatedWeightKg(entry.kilograms);
+    if (savingWeight) throw StateError('Weight operation already in progress');
+    savingWeight = true;
     notifyListeners();
+    try {
+      await records.saveWeight(entry);
+      final history = await records.recentWeights();
+      _weightHistory = history;
+      if (latest == null || entry.date.compareTo(latest!.date) >= 0) {
+        latest = entry;
+      }
+    } finally {
+      savingWeight = false;
+      notifyListeners();
+    }
   }
 
   Future<void> setAccent(AccentColor color) async {
@@ -229,6 +270,19 @@ class AppController extends ChangeNotifier {
       accentColor = color;
     } finally {
       savingAccent = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> setThemeMode(ThemeMode mode) async {
+    if (savingThemeMode || mode == themeMode) return;
+    savingThemeMode = true;
+    notifyListeners();
+    try {
+      await themeModeStore.write(mode);
+      themeMode = mode;
+    } finally {
+      savingThemeMode = false;
       notifyListeners();
     }
   }
@@ -256,6 +310,12 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> ensureMealsLoaded(String date) async {
+    validatedLocalDate(date);
+    if (_mealsByDate.containsKey(date)) return;
+    await loadMealsForDate(date);
+  }
+
   Future<MealEntry> saveMeal(MealEntry entry) async {
     validatedMealEntry(entry);
     if (savingMeal) throw StateError('Meal operation already in progress');
@@ -263,14 +323,18 @@ class AppController extends ChangeNotifier {
     notifyListeners();
     try {
       final saved = await records.saveMeal(entry);
-      final list = [...?_mealsByDate[saved.date]];
-      final index = list.indexWhere((item) => item.id == saved.id);
-      if (index >= 0) {
-        list[index] = saved;
+      if (!_mealsByDate.containsKey(saved.date)) {
+        _mealsByDate[saved.date] = await records.mealsForDate(saved.date);
       } else {
-        list.add(saved);
+        final list = [...?_mealsByDate[saved.date]];
+        final index = list.indexWhere((item) => item.id == saved.id);
+        if (index >= 0) {
+          list[index] = saved;
+        } else {
+          list.add(saved);
+        }
+        _mealsByDate[saved.date] = list;
       }
-      _mealsByDate[saved.date] = list;
       return saved;
     } finally {
       savingMeal = false;
@@ -285,14 +349,82 @@ class AppController extends ChangeNotifier {
     notifyListeners();
     try {
       await records.deleteMeal(id);
-      _mealsByDate[date] = [
-        ...?_mealsByDate[date]?.where((item) => item.id != id),
-      ];
+      if (!_mealsByDate.containsKey(date)) {
+        _mealsByDate[date] = await records.mealsForDate(date);
+      } else {
+        _mealsByDate[date] = [
+          ...?_mealsByDate[date]?.where((item) => item.id != id),
+        ];
+      }
     } finally {
       savingMeal = false;
       notifyListeners();
     }
   }
+
+  Future<List<MealEntry>> copyMealsFromDate(
+    String fromDate,
+    String toDate,
+  ) async {
+    validatedLocalDate(fromDate);
+    validatedLocalDate(toDate);
+    if (savingMeal) throw StateError('Meal operation already in progress');
+    savingMeal = true;
+    notifyListeners();
+    try {
+      final source = await records.mealsForDate(fromDate);
+      _mealsByDate[fromDate] = source;
+      if (source.isEmpty) return const [];
+      final clones = [
+        for (final item in source)
+          MealEntry(
+            id: '',
+            date: toDate,
+            type: item.type,
+            foodName: item.foodName,
+            carbsG: item.carbsG,
+            proteinG: item.proteinG,
+            fatG: item.fatG,
+            note: item.note,
+          ),
+      ];
+      final saved = await records.saveMealsBatch(clones);
+      if (!_mealsByDate.containsKey(toDate)) {
+        _mealsByDate[toDate] = await records.mealsForDate(toDate);
+      } else {
+        _mealsByDate[toDate] = [..._mealsByDate[toDate]!, ...saved];
+      }
+      return saved;
+    } finally {
+      savingMeal = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> deleteMealsBatch(String date, List<String> ids) async {
+    validatedLocalDate(date);
+    if (ids.isEmpty) return;
+    if (savingMeal) throw StateError('Meal operation already in progress');
+    savingMeal = true;
+    notifyListeners();
+    try {
+      await records.deleteMealsBatch(ids);
+      if (!_mealsByDate.containsKey(date)) {
+        _mealsByDate[date] = await records.mealsForDate(date);
+      } else {
+        final idSet = ids.toSet();
+        _mealsByDate[date] = [
+          ...?_mealsByDate[date]?.where((item) => !idSet.contains(item.id)),
+        ];
+      }
+    } finally {
+      savingMeal = false;
+      notifyListeners();
+    }
+  }
+
+  Future<List<MealEntry>> frequentFoods({MealType? type, int limit = 6}) =>
+      records.frequentFoods(type: type, limit: limit);
 
   Future<void> _changePlans(
     Future<List<TrainingPlan>> Function() operation,

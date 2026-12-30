@@ -5,13 +5,14 @@ import 'package:flutter/services.dart';
 Duration motionDuration(BuildContext context, Duration normal) =>
     MediaQuery.disableAnimationsOf(context) ? Duration.zero : normal;
 
-/// Finite entrance fade + gentle upward glide that settles cleanly in tests.
+/// Finite entrance fade + gentle upward glide using a single bounded 360ms
+/// stagger interval so cascading cards always settle cleanly in tests.
 class FadeSlideIn extends StatelessWidget {
   const FadeSlideIn({
     super.key,
     required this.child,
     this.order = 0,
-    this.offsetY = 12,
+    this.offsetY = 10,
   });
 
   final Widget child;
@@ -20,15 +21,15 @@ class FadeSlideIn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ms = (220 + (order.clamp(0, 5) * 40));
-    final duration = motionDuration(context, Duration(milliseconds: ms));
+    final duration = motionDuration(context, const Duration(milliseconds: 360));
     if (duration == Duration.zero) return child;
+    final begin = order.clamp(0, 5) * 0.08;
     return TweenAnimationBuilder<double>(
       tween: Tween(begin: 0, end: 1),
       duration: duration,
-      curve: Curves.easeOutCubic,
+      curve: Interval(begin, 1.0, curve: Curves.easeOutCubic),
       builder: (context, value, content) => Opacity(
-        opacity: value,
+        opacity: value.clamp(0.0, 1.0),
         child: Transform.translate(
           offset: Offset(0, (1 - value) * offsetY),
           child: content,
@@ -126,28 +127,35 @@ class AnimatedMetricText extends StatelessWidget {
   }
 }
 
-/// Crossfade + subtle vertical slide between top-level navigation pages.
+/// Crossfade + directional horizontal slide between top-level navigation pages.
 class SmoothTabSwitcher extends StatelessWidget {
   const SmoothTabSwitcher({
     super.key,
     required this.tabIndex,
     required this.child,
+    this.previousIndex = 0,
   });
 
   final int tabIndex;
+  final int previousIndex;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
     final duration = motionDuration(context, const Duration(milliseconds: 220));
     if (duration == Duration.zero) return child;
+    final forward = tabIndex >= previousIndex;
+    final dx = forward ? 0.03 : -0.03;
+    final incomingKey = ValueKey('tab_page_$tabIndex');
+
     return AnimatedSwitcher(
       duration: duration,
-      switchInCurve: Curves.easeOutCubic,
+      switchInCurve: Curves.easeOutQuart,
       switchOutCurve: Curves.easeInCubic,
       transitionBuilder: (content, animation) {
+        final isIncoming = content.key == incomingKey;
         final offset = Tween<Offset>(
-          begin: const Offset(0, 0.025),
+          begin: Offset(isIncoming ? dx : -dx, 0),
           end: Offset.zero,
         ).animate(animation);
         return FadeTransition(
@@ -155,7 +163,46 @@ class SmoothTabSwitcher extends StatelessWidget {
           child: SlideTransition(position: offset, child: content),
         );
       },
-      child: KeyedSubtree(key: ValueKey('tab_page_$tabIndex'), child: child),
+      child: KeyedSubtree(key: incomingKey, child: child),
     );
   }
+}
+
+/// Finite one-shot spring pop for celebratory badges, streaks, and status pills.
+class SpringPop extends StatelessWidget {
+  const SpringPop({
+    super.key,
+    required this.child,
+    this.duration = const Duration(milliseconds: 260),
+  });
+
+  final Widget child;
+  final Duration duration;
+
+  @override
+  Widget build(BuildContext context) {
+    final effective = motionDuration(context, duration);
+    if (effective == Duration.zero) return child;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0.92, end: 1.0),
+      duration: effective,
+      curve: Curves.easeOutBack,
+      builder: (context, scale, content) =>
+          Transform.scale(scale: scale, child: content),
+      child: child,
+    );
+  }
+}
+
+/// Safely displays a non-stacking feedback snack bar.
+void showFeedbackSnackBar(
+  BuildContext context,
+  String message, {
+  SnackBarAction? action,
+}) {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  if (messenger == null) return;
+  messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(message), action: action));
 }

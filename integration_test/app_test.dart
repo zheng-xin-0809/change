@@ -10,6 +10,7 @@ import 'package:fit_notes/data/accent_store.dart';
 import 'package:fit_notes/data/language_store.dart';
 import 'package:fit_notes/data/local_record_store.dart';
 import 'package:fit_notes/data/nutrition_config_store.dart';
+import 'package:fit_notes/data/theme_store.dart';
 import 'package:fit_notes/domain/accent_color.dart';
 import 'package:fit_notes/domain/models.dart';
 import 'package:fit_notes/domain/nutrition_config.dart';
@@ -28,6 +29,7 @@ void main() {
       const preferenceKey = 'integration_test.locale_mode';
       const accentPreferenceKey = 'integration_test.accent_hex';
       const nutritionPreferenceKey = 'integration_test.nutrition_config';
+      const themePreferenceKey = 'integration_test.theme_mode';
       final preferences = SharedPreferencesAsync();
       LocalRecordStore newStore() => LocalRecordStore(
         databasePath: p.join(isolated.path, 'test.db'),
@@ -37,6 +39,7 @@ void main() {
       var controller = AppController(
         languageStore: LocalLanguageStore(key: preferenceKey),
         accentStore: LocalAccentStore(key: accentPreferenceKey),
+        themeModeStore: LocalThemeModeStore(key: themePreferenceKey),
         nutritionConfigStore: LocalNutritionConfigStore(
           key: nutritionPreferenceKey,
         ),
@@ -46,10 +49,12 @@ void main() {
         await preferences.remove(preferenceKey);
         await preferences.remove(accentPreferenceKey);
         await preferences.remove(nutritionPreferenceKey);
+        await preferences.remove(themePreferenceKey);
         await controller.initialize();
         await tester.pumpWidget(FitNotesApp(controller: controller));
         await tester.pumpAndSettle();
         await controller.setAccent(AccentColor.parse('#D04020')!);
+        await controller.setThemeMode(ThemeMode.dark);
         await controller.setNutritionConfig(
           NutritionConfig(
             trainingRates: const MacroRates(
@@ -122,6 +127,7 @@ void main() {
         controller = AppController(
           languageStore: LocalLanguageStore(key: preferenceKey),
           accentStore: LocalAccentStore(key: accentPreferenceKey),
+          themeModeStore: LocalThemeModeStore(key: themePreferenceKey),
           nutritionConfigStore: LocalNutritionConfigStore(
             key: nutritionPreferenceKey,
           ),
@@ -130,6 +136,7 @@ void main() {
         await controller.initialize();
         expect(controller.locale, const Locale('en'));
         expect(controller.accentColor.hex, '#D04020');
+        expect(controller.themeMode, ThemeMode.dark);
         expect(controller.nutritionConfig.trainingRates.carbsPerKg, 3.5);
         expect(controller.mealsForDate(today), hasLength(1));
         expect(controller.plans, hasLength(2));
@@ -167,6 +174,7 @@ void main() {
         await preferences.remove(preferenceKey);
         await preferences.remove(accentPreferenceKey);
         await preferences.remove(nutritionPreferenceKey);
+        await preferences.remove(themePreferenceKey);
         await isolated.delete(recursive: true);
       }
     },

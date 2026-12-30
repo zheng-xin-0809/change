@@ -21,12 +21,17 @@ class WeightDialog extends StatefulWidget {
 class _WeightDialogState extends State<WeightDialog> {
   final _form = GlobalKey<FormState>();
   late final TextEditingController _text = TextEditingController(
-    text: widget.existing?.kilograms.toString() ?? '',
+    text: widget.existing == null ? '' : _fmtWeight(widget.existing!.kilograms),
   );
   bool _saving = false;
   bool _failed = false;
+
+  static String _fmtWeight(double value) =>
+      value == value.roundToDouble() ? value.toStringAsFixed(0) : '$value';
+
   double? _parse(String value) =>
       double.tryParse(value.trim().replaceAll(',', '.'));
+
   @override
   void dispose() {
     _text.dispose();
@@ -40,14 +45,17 @@ class _WeightDialogState extends State<WeightDialog> {
       _failed = false;
     });
     try {
+      final kilograms = validatedWeightKg(_parse(_text.text)!);
       await widget.controller.saveWeight(
-        WeightEntry(date: widget.date, kilograms: _parse(_text.text)!),
+        WeightEntry(date: widget.date, kilograms: kilograms),
       );
       if (!mounted) return;
       final message = AppLocalizations.of(context).weightSaved;
       final messenger = ScaffoldMessenger.of(context);
       Navigator.pop(context);
-      messenger.showSnackBar(SnackBar(content: Text(message)));
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(message)));
     } catch (_) {
       if (mounted) {
         setState(() {
@@ -89,9 +97,13 @@ class _WeightDialogState extends State<WeightDialog> {
                 ),
                 validator: (text) {
                   final value = _parse(text ?? '');
-                  return value == null || !value.isFinite || value <= 0
-                      ? l.weightInvalid
-                      : null;
+                  if (value == null || !value.isFinite || value <= 0) {
+                    return l.weightInvalid;
+                  }
+                  if (value > 500) {
+                    return l.weightInvalidRange;
+                  }
+                  return null;
                 },
                 onFieldSubmitted: (_) => _save(),
               ),

@@ -37,6 +37,7 @@ void main() {
     WidgetTester tester, {
     MemoryLanguageStore? languages,
     MemoryAccentStore? accents,
+    MemoryThemeModeStore? themes,
     MemoryNutritionConfigStore? nutritionConfigs,
     MemoryRecordStore? records,
     Locale system = const Locale('zh', 'CN'),
@@ -58,6 +59,7 @@ void main() {
     final controller = AppController(
       languageStore: languages ?? MemoryLanguageStore(),
       accentStore: accents ?? MemoryAccentStore(),
+      themeModeStore: themes ?? MemoryThemeModeStore(),
       nutritionConfigStore: nutritionConfigs ?? MemoryNutritionConfigStore(),
       records: records ?? MemoryRecordStore(),
       now: now,
@@ -127,7 +129,8 @@ void main() {
       await snapshot(tester, key, 'calendar_zh');
       await tester.tap(find.byKey(const ValueKey('nav_4')));
       await tester.pumpAndSettle();
-      expect(find.text('跟随系统'), findsOneWidget);
+      expect(find.byKey(const ValueKey('language_selector')), findsOneWidget);
+      expect(find.byKey(const ValueKey('theme_mode_selector')), findsOneWidget);
       await snapshot(tester, key, 'settings_zh');
       expect(tester.takeException(), isNull);
     },
@@ -463,11 +466,7 @@ void main() {
     final controller = await start(tester, accents: accents);
     await tester.tap(find.byKey(const ValueKey('nav_4')));
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(
-      find.byKey(const ValueKey('edit_accent')),
-      500,
-      scrollable: find.byType(Scrollable),
-    );
+    await reveal(tester, find.byKey(const ValueKey('edit_accent')));
     expect(find.text('强调色'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('edit_accent')));
     await tester.pumpAndSettle();
@@ -891,6 +890,10 @@ void main() {
         await tester.tap(find.byKey(const ValueKey('save_nutrition_config')));
         await tester.pumpAndSettle();
         expect(find.byType(AlertDialog), findsOneWidget);
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('reset_nutrition_config')),
+        );
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const ValueKey('reset_nutrition_config')));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const ValueKey('cancel_nutrition_config')));
@@ -1013,6 +1016,192 @@ void main() {
       await tester.pumpAndSettle();
       expect(controller.accentColor.hex, '#0B63CE');
       expect(accents.color.hex, '#0B63CE');
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'dark mode persists, maintains WCAG contrast and renders dark QA screenshots',
+    (tester) async {
+      final records = MemoryRecordStore();
+      final themes = MemoryThemeModeStore();
+      final clock = DateTime(2026, 10, 12, 20);
+      final key = GlobalKey();
+      final controller = await start(
+        tester,
+        records: records,
+        themes: themes,
+        now: () => clock,
+        imageKey: key,
+      );
+      await controller.saveWeight(
+        const WeightEntry(date: '2026-10-10', kilograms: 70.6),
+      );
+      await controller.saveWeight(
+        const WeightEntry(date: '2026-10-12', kilograms: 70.0),
+      );
+      await controller.createPlan('晚间训练');
+      await controller.saveWeeklySchedule(
+        clock.weekday,
+        const DaySchedule(
+          kind: DayKind.training,
+          time: TrainingTime.afterDinner,
+          bodyParts: [BodyPart.back, BodyPart.shoulders],
+        ),
+      );
+      await controller.saveMeal(
+        const MealEntry(
+          id: '',
+          date: '2026-10-12',
+          type: MealType.breakfast,
+          foodName: '牛奶燕麦',
+          carbsG: 50,
+          proteinG: 30,
+          fatG: 12,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Toggle dark mode from AppBar and persist.
+      await tester.tap(find.byKey(const ValueKey('appbar_theme_toggle')));
+      await tester.pumpAndSettle();
+      expect(controller.themeMode, ThemeMode.dark);
+      expect(themes.mode, ThemeMode.dark);
+      await snapshot(tester, key, 'home_dark_zh');
+
+      await tester.tap(find.byKey(const ValueKey('nav_2')));
+      await tester.pumpAndSettle();
+      await snapshot(tester, key, 'diet_dark_zh');
+
+      await tester.tap(find.byKey(const ValueKey('nav_4')));
+      await tester.pumpAndSettle();
+      await snapshot(tester, key, 'settings_dark_zh');
+
+      final restarted = AppController(
+        languageStore: MemoryLanguageStore(),
+        accentStore: MemoryAccentStore(),
+        themeModeStore: themes,
+        records: records,
+      );
+      await restarted.initialize();
+      expect(restarted.themeMode, ThemeMode.dark);
+      restarted.dispose();
+
+      // Verify WCAG AA contrast on light & dark palettes + readableAccent on dark.
+      expect(
+        contrastRatio(
+          AppSurfacePalette.light.carbsOnSoft,
+          AppSurfacePalette.light.carbsSoft,
+        ),
+        greaterThanOrEqualTo(4.5),
+      );
+      expect(
+        contrastRatio(
+          AppSurfacePalette.light.restOnSoft,
+          AppSurfacePalette.light.restSoft,
+        ),
+        greaterThanOrEqualTo(4.5),
+      );
+      expect(
+        contrastRatio(
+          readableAccent(const Color(0xFF166A58), AppSurfacePalette.dark.card),
+          AppSurfacePalette.dark.card,
+        ),
+        greaterThanOrEqualTo(4.5),
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'copy yesterday meals with undo, frequent food chips, swipe undo and weight upper bound',
+    (tester) async {
+      final records = MemoryRecordStore();
+      final clock = DateTime(2026, 10, 12, 10);
+      final key = GlobalKey();
+      final controller = await start(
+        tester,
+        records: records,
+        now: () => clock,
+        imageKey: key,
+      );
+      await controller.saveWeight(
+        const WeightEntry(date: '2026-10-12', kilograms: 70),
+      );
+      await controller.saveDateSchedule(
+        '2026-10-12',
+        const DaySchedule(
+          kind: DayKind.training,
+          time: TrainingTime.beforeLunch,
+          bodyParts: [BodyPart.chest],
+        ),
+      );
+      // Seed yesterday's meal so Copy Yesterday and Frequent Foods both activate.
+      await controller.saveMeal(
+        const MealEntry(
+          id: '',
+          date: '2026-10-11',
+          type: MealType.breakfast,
+          foodName: '黑米粥鸡蛋白',
+          carbsG: 48,
+          proteinG: 28,
+          fatG: 5,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Test weight upper bound validation (> 500 kg rejected).
+      await reveal(tester, find.byKey(const ValueKey('home_quick_weight')));
+      await tester.tap(find.byKey(const ValueKey('home_quick_weight')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const ValueKey('weight_input')), '501');
+      await tester.tap(find.byKey(const ValueKey('save_weight')));
+      await tester.pumpAndSettle();
+      expect(find.text('请输入 0 到 500 千克之间的有效体重'), findsOneWidget);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+
+      // Navigate to Diet and Copy Yesterday's Meals, then Undo, then Copy again.
+      await tester.tap(find.byKey(const ValueKey('nav_2')));
+      await tester.pumpAndSettle();
+      await reveal(tester, find.byKey(const ValueKey('copy_yesterday_meals')));
+      await tester.tap(find.byKey(const ValueKey('copy_yesterday_meals')));
+      await tester.pumpAndSettle();
+      expect(controller.mealsForDate('2026-10-12'), hasLength(1));
+
+      await tester.tap(find.text('撤销'));
+      await tester.pumpAndSettle();
+      expect(controller.mealsForDate('2026-10-12'), isEmpty);
+
+      // Open MealDialog directly from Home and pick Frequent Food chip.
+      await tester.tap(find.byKey(const ValueKey('nav_0')));
+      await tester.pumpAndSettle();
+      await reveal(tester, find.byKey(const ValueKey('home_meal_breakfast')));
+      await tester.tap(find.byKey(const ValueKey('home_meal_breakfast')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('frequent_food_0')), findsOneWidget);
+      expect(find.byKey(const ValueKey('meal_live_preview')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('frequent_food_0')));
+      await tester.pumpAndSettle();
+      await snapshot(tester, key, 'meal_dialog_zh');
+      await tester.tap(find.byKey(const ValueKey('save_meal')));
+      await tester.pumpAndSettle();
+      expect(
+        controller.mealsForDateAndType('2026-10-12', MealType.breakfast),
+        hasLength(1),
+      );
+
+      // Delete meal on Diet and verify Undo restores it.
+      await tester.tap(find.byKey(const ValueKey('nav_2')));
+      await tester.pumpAndSettle();
+      final id = controller.mealsForDate('2026-10-12').single.id;
+      await reveal(tester, find.byKey(ValueKey('delete_meal_$id')));
+      await tester.tap(find.byKey(ValueKey('delete_meal_$id')));
+      await tester.pumpAndSettle();
+      expect(controller.mealsForDate('2026-10-12'), isEmpty);
+      await tester.tap(find.text('撤销'));
+      await tester.pumpAndSettle();
+      expect(controller.mealsForDate('2026-10-12'), hasLength(1));
       expect(tester.takeException(), isNull);
     },
   );

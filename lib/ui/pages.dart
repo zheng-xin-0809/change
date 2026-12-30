@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -28,16 +31,34 @@ class AppShell extends StatefulWidget {
 
 class _AppShellState extends State<AppShell> {
   int _index = 0;
+  int _previousIndex = 0;
 
   void _go(int value) {
     if (_index == value) return;
     HapticFeedback.selectionClick();
-    setState(() => _index = value);
+    setState(() {
+      _previousIndex = _index;
+      _index = value;
+    });
+  }
+
+  Future<void> _toggleTheme(BuildContext context) async {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final next = isDark ? ThemeMode.light : ThemeMode.dark;
+    HapticFeedback.selectionClick();
+    try {
+      await widget.controller.setThemeMode(next);
+    } catch (_) {
+      if (!context.mounted) return;
+      showFeedbackSnackBar(context, AppLocalizations.of(context).saveFailed);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
+    final palette = AppSurfacePalette.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final titles = [
       l.homeTitle,
       l.plansTitle,
@@ -83,7 +104,7 @@ class _AppShellState extends State<AppShell> {
           title: AnimatedSwitcher(
             duration: motionDuration(
               context,
-              const Duration(milliseconds: 180),
+              const Duration(milliseconds: 220),
             ),
             child: Align(
               key: ValueKey('appbar_$_index'),
@@ -91,21 +112,43 @@ class _AppShellState extends State<AppShell> {
               child: Text(titles[_index]),
             ),
           ),
+          actions: [
+            IconButton(
+              key: const ValueKey('appbar_theme_toggle'),
+              tooltip: l.toggleThemeTooltip,
+              onPressed: widget.controller.savingThemeMode
+                  ? null
+                  : () => _toggleTheme(context),
+              icon: AnimatedSwitcher(
+                duration: motionDuration(
+                  context,
+                  const Duration(milliseconds: 180),
+                ),
+                child: Icon(
+                  isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
+                  key: ValueKey(isDark),
+                ),
+              ),
+            ),
+            const SizedBox(width: 4),
+          ],
         ),
         body: SafeArea(
           child: Align(
             alignment: Alignment.topCenter,
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 720),
-              child: SmoothTabSwitcher(tabIndex: _index, child: content),
+              child: SmoothTabSwitcher(
+                tabIndex: _index,
+                previousIndex: _previousIndex,
+                child: content,
+              ),
             ),
           ),
         ),
         bottomNavigationBar: DecoratedBox(
-          decoration: const BoxDecoration(
-            border: Border(
-              top: BorderSide(color: MacroPalette.cardBorder, width: 1),
-            ),
+          decoration: BoxDecoration(
+            border: Border(top: BorderSide(color: palette.border, width: 1)),
           ),
           child: NavigationBar(
             selectedIndex: _index,
@@ -153,23 +196,34 @@ class SectionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = AppSurfacePalette.of(context);
     final accent = readableAccent(
       Theme.of(context).colorScheme.primary,
-      Colors.white,
+      palette.card,
     );
-    return Card(
-      margin: EdgeInsets.zero,
-      elevation: 0,
-      shape: RoundedRectangleBorder(
+    return Container(
+      decoration: BoxDecoration(
+        color: palette.card,
         borderRadius: BorderRadius.circular(20),
-        side: BorderSide(
-          color: highlighted
-              ? accent.withValues(alpha: 0.45)
-              : MacroPalette.cardBorder,
-          width: highlighted ? 1.5 : 1,
+        border: Border.all(
+          color: highlighted ? accent.withValues(alpha: 0.45) : palette.border,
+          width: highlighted ? 1.5 : 0.9,
         ),
+        boxShadow: [
+          if (palette.shadow.a > 0)
+            BoxShadow(
+              color: palette.shadow,
+              blurRadius: 16,
+              offset: const Offset(0, 4),
+            ),
+        ],
       ),
-      child: Padding(padding: const EdgeInsets.all(20), child: child),
+      child: Material(
+        type: MaterialType.transparency,
+        borderRadius: BorderRadius.circular(20),
+        clipBehavior: Clip.antiAlias,
+        child: Padding(padding: const EdgeInsets.all(20), child: child),
+      ),
     );
   }
 }
@@ -187,7 +241,8 @@ class InfoCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final ink = readableAccent(theme.colorScheme.primary, Colors.white);
+    final palette = AppSurfacePalette.of(context);
+    final ink = readableAccent(theme.colorScheme.primary, palette.card);
     return SectionCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -195,7 +250,7 @@ class InfoCard extends StatelessWidget {
           Container(
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
-              color: theme.colorScheme.primaryContainer.withValues(alpha: 0.65),
+              color: palette.accentSoft,
               borderRadius: BorderRadius.circular(14),
             ),
             child: Icon(icon, color: ink, size: 22),
@@ -223,10 +278,28 @@ String weightLabel(BuildContext context, double value) {
   return l.weightValue(NumberFormat('0.##', l.localeName).format(value));
 }
 
+String weightRangeText(AppLocalizations l, List<WeightEntry> entries) {
+  final values = entries.map((e) => e.kilograms);
+  final minVal = values.reduce(math.min);
+  final maxVal = values.reduce(math.max);
+  final fmt = NumberFormat('0.0', l.localeName);
+  return l.weightRangeLabel(fmt.format(minVal), fmt.format(maxVal));
+}
+
 String formatSignedDelta(double delta) {
   final rounded = (delta * 10).round() / 10;
   final sign = rounded > 0 ? '+' : '';
   return '$sign${rounded.toStringAsFixed(1)}';
+}
+
+bool _isSameSchedule(DaySchedule? a, DaySchedule? b) {
+  if (a == null || b == null) return a == b;
+  if (a.kind != b.kind || a.time != b.time) return false;
+  if (a.bodyParts.length != b.bodyParts.length) return false;
+  for (var i = 0; i < a.bodyParts.length; i++) {
+    if (a.bodyParts[i] != b.bodyParts[i]) return false;
+  }
+  return true;
 }
 
 IconData mealIcon(MealType meal) => switch (meal) {
@@ -236,14 +309,61 @@ IconData mealIcon(MealType meal) => switch (meal) {
   MealType.other => Icons.restaurant_outlined,
 };
 
-Color mealAccentColor(MealType meal) => switch (meal) {
-  MealType.breakfast => MacroPalette.carbs,
-  MealType.preWorkout => MacroPalette.fat,
-  MealType.postWorkout => MacroPalette.protein,
-  MealType.other => const Color(0xFF475569),
-};
+Color mealAccentColor(AppSurfacePalette palette, MealType meal) =>
+    switch (meal) {
+      MealType.breakfast => palette.carbs,
+      MealType.preWorkout => palette.fat,
+      MealType.postWorkout => palette.protein,
+      MealType.other => palette.otherMeal,
+    };
 
-class HomePage extends StatelessWidget {
+Widget _weightDeltaPill(
+  BuildContext context,
+  AppLocalizations l,
+  double delta,
+) {
+  final palette = AppSurfacePalette.of(context);
+  final rounded = (delta * 10).round() / 10;
+  if (rounded == 0) {
+    return StatPill(
+      icon: Icons.horizontal_rule_rounded,
+      label: l.weightUnchanged,
+      backgroundColor: palette.cardSubtle,
+      foregroundColor: Theme.of(context).colorScheme.onSurfaceVariant,
+    );
+  }
+  final isDown = rounded < 0;
+  return StatPill(
+    icon: isDown ? Icons.trending_down_rounded : Icons.trending_up_rounded,
+    label: l.weightDeltaChange(formatSignedDelta(rounded)),
+    backgroundColor: isDown ? palette.proteinSoft : palette.carbsSoft,
+    foregroundColor: isDown ? palette.proteinOnSoft : palette.carbsOnSoft,
+  );
+}
+
+String _calorieStatusLabel(
+  AppLocalizations l,
+  MacroTargets logged,
+  MacroTargets target,
+) {
+  if (target.calories <= 0) return '';
+  final fmt = NumberFormat('0', l.localeName);
+  if (logged.calories > target.calories * 1.05) {
+    return l.overTargetKcal(
+      fmt.format((logged.calories - target.calories).round()),
+    );
+  }
+  if (logged.calories >= target.calories * 0.95) {
+    return l.targetReached;
+  }
+  return l.remainingKcal(
+    fmt.format(
+      (target.calories - logged.calories).clamp(0, double.infinity).round(),
+    ),
+  );
+}
+
+class HomePage extends StatefulWidget {
   const HomePage({
     super.key,
     required this.controller,
@@ -252,19 +372,29 @@ class HomePage extends StatelessWidget {
   final AppController controller;
   final ValueChanged<int> onNavigate;
 
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  @override
+  void initState() {
+    super.initState();
+    final today = localDateKey(widget.controller.now());
+    if (!widget.controller.hasMealsLoaded(today)) {
+      unawaited(widget.controller.ensureMealsLoaded(today));
+    }
+  }
+
   Future<void> _completeToday(BuildContext context, String today) async {
     try {
-      await controller.completeDate(today);
+      await widget.controller.completeDate(today);
       HapticFeedback.mediumImpact();
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppLocalizations.of(context).checkInSaved)),
-      );
+      showFeedbackSnackBar(context, AppLocalizations.of(context).checkInSaved);
     } catch (_) {
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppLocalizations.of(context).checkInFailed)),
-      );
+      showFeedbackSnackBar(context, AppLocalizations.of(context).checkInFailed);
     }
   }
 
@@ -275,23 +405,32 @@ class HomePage extends StatelessWidget {
     required DaySchedule? current,
     required AllocationScenario scenario,
   }) async {
+    final controller = widget.controller;
+    final weekly = controller.weeklySchedule(now.weekday);
     HapticFeedback.selectionClick();
+
     if (scenario == AllocationScenario.rest) {
       if (current?.kind == DayKind.rest) return;
+      const next = DaySchedule(kind: DayKind.rest);
       try {
-        await controller.saveDateSchedule(
-          today,
-          const DaySchedule(kind: DayKind.rest),
-        );
-        if (!context.mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(AppLocalizations.of(context).scheduleSaved)),
-        );
+        if (controller.hasOverride(today) && _isSameSchedule(weekly, next)) {
+          await controller.restoreDateSchedule(today);
+          if (!context.mounted) return;
+          showFeedbackSnackBar(
+            context,
+            AppLocalizations.of(context).scheduleRestored,
+          );
+        } else {
+          await controller.saveDateSchedule(today, next);
+          if (!context.mounted) return;
+          showFeedbackSnackBar(
+            context,
+            AppLocalizations.of(context).scheduleSaved,
+          );
+        }
       } catch (_) {
         if (!context.mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(AppLocalizations.of(context).saveFailed)),
-        );
+        showFeedbackSnackBar(context, AppLocalizations.of(context).saveFailed);
       }
       return;
     }
@@ -304,29 +443,46 @@ class HomePage extends StatelessWidget {
       AllocationScenario.rest => TrainingTime.beforeLunch,
     };
 
-    if (current != null &&
-        current.kind == DayKind.training &&
-        current.bodyParts.isNotEmpty) {
-      if (current.time == targetTime) return;
+    final reusableParts =
+        (current != null &&
+            current.kind == DayKind.training &&
+            current.bodyParts.isNotEmpty)
+        ? current.bodyParts
+        : (weekly != null &&
+              weekly.kind == DayKind.training &&
+              weekly.bodyParts.isNotEmpty)
+        ? weekly.bodyParts
+        : const <BodyPart>[];
+
+    if (reusableParts.isNotEmpty) {
+      final next = DaySchedule(
+        kind: DayKind.training,
+        time: targetTime,
+        bodyParts: reusableParts,
+        exerciseIds: current?.kind == DayKind.training
+            ? current!.exerciseIds
+            : (weekly?.exerciseIds ?? const []),
+      );
+      if (_isSameSchedule(current, next)) return;
       try {
-        await controller.saveDateSchedule(
-          today,
-          DaySchedule(
-            kind: DayKind.training,
-            time: targetTime,
-            bodyParts: current.bodyParts,
-            exerciseIds: current.exerciseIds,
-          ),
-        );
-        if (!context.mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(AppLocalizations.of(context).scheduleSaved)),
-        );
+        if (controller.hasOverride(today) && _isSameSchedule(weekly, next)) {
+          await controller.restoreDateSchedule(today);
+          if (!context.mounted) return;
+          showFeedbackSnackBar(
+            context,
+            AppLocalizations.of(context).scheduleRestored,
+          );
+        } else {
+          await controller.saveDateSchedule(today, next);
+          if (!context.mounted) return;
+          showFeedbackSnackBar(
+            context,
+            AppLocalizations.of(context).scheduleSaved,
+          );
+        }
       } catch (_) {
         if (!context.mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(AppLocalizations.of(context).saveFailed)),
-        );
+        showFeedbackSnackBar(context, AppLocalizations.of(context).saveFailed);
       }
       return;
     }
@@ -348,45 +504,44 @@ class HomePage extends StatelessWidget {
 
   Future<void> _restoreToday(BuildContext context, String today) async {
     try {
-      await controller.restoreDateSchedule(today);
+      await widget.controller.restoreDateSchedule(today);
       HapticFeedback.lightImpact();
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppLocalizations.of(context).scheduleRestored)),
+      showFeedbackSnackBar(
+        context,
+        AppLocalizations.of(context).scheduleRestored,
       );
     } catch (_) {
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppLocalizations.of(context).saveFailed)),
-      );
+      showFeedbackSnackBar(context, AppLocalizations.of(context).saveFailed);
     }
   }
 
   Future<void> _quickRecordWeight(BuildContext context, String today) async {
     try {
-      final existing = await controller.records.weightFor(today);
+      final existing = await widget.controller.records.weightFor(today);
       if (!context.mounted) return;
       await showDialog<void>(
         context: context,
         barrierDismissible: false,
         builder: (_) => WeightDialog(
-          controller: controller,
+          controller: widget.controller,
           date: today,
           existing: existing,
         ),
       );
     } catch (_) {
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppLocalizations.of(context).loadFailed)),
-      );
+      showFeedbackSnackBar(context, AppLocalizations.of(context).loadFailed);
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final controller = widget.controller;
     final l = AppLocalizations.of(context);
     final theme = Theme.of(context);
+    final palette = AppSurfacePalette.of(context);
     final now = controller.now();
     final today = localDateKey(now);
     final weight = controller.latest;
@@ -402,7 +557,10 @@ class HomePage extends StatelessWidget {
         : AllocationScenarioId.fromSchedule(todaySchedule);
     final primary = theme.colorScheme.primary;
     final heroFg = textOnAccent(primary);
-    final ink = readableAccent(primary, Colors.white);
+    final ink = readableAccent(primary, palette.card);
+    final canRestoreWeekly =
+        controller.hasOverride(today) && controller.activePlan != null;
+    final largeText = MediaQuery.textScalerOf(context).scale(14) > 18;
     final busy =
         controller.savingCheckIn ||
         controller.savingPlan ||
@@ -439,15 +597,15 @@ class HomePage extends StatelessWidget {
                         key: const ValueKey('home_streak_pill'),
                         icon: Icons.local_fire_department_rounded,
                         label: l.streakDays(streak),
-                        backgroundColor: MacroPalette.carbsSoft,
-                        foregroundColor: MacroPalette.carbs,
+                        backgroundColor: palette.carbsSoft,
+                        foregroundColor: palette.carbsOnSoft,
                       ),
                     if (monthCounts.training > 0)
                       StatPill(
                         icon: Icons.fitness_center_rounded,
                         label: l.monthTrainingCount(monthCounts.training),
-                        backgroundColor: MacroPalette.proteinSoft,
-                        foregroundColor: MacroPalette.protein,
+                        backgroundColor: palette.proteinSoft,
+                        foregroundColor: palette.proteinOnSoft,
                       ),
                   ],
                 ),
@@ -467,16 +625,37 @@ class HomePage extends StatelessWidget {
                 children: [
                   Text(
                     l.todayScheduleTitle,
-                    style: theme.textTheme.titleLarge?.copyWith(color: heroFg),
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      color: heroFg.withValues(alpha: 0.88),
+                    ),
                   ),
+                  if (controller.activePlan case final plan?)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: heroFg.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        plan.name,
+                        key: const ValueKey('home_active_plan'),
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: heroFg,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
                   if (controller.hasOverride(today))
                     Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 10,
-                        vertical: 4,
+                        vertical: 3,
                       ),
                       decoration: BoxDecoration(
-                        color: heroFg.withValues(alpha: 0.16),
+                        color: heroFg.withValues(alpha: 0.2),
                         borderRadius: BorderRadius.circular(999),
                       ),
                       child: Text(
@@ -489,18 +668,7 @@ class HomePage extends StatelessWidget {
                     ),
                 ],
               ),
-              if (controller.activePlan case final plan?) ...[
-                const SizedBox(height: 6),
-                Text(
-                  '${l.currentPlan} · ${plan.name}',
-                  key: const ValueKey('home_active_plan'),
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: heroFg.withValues(alpha: 0.86),
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
-              const SizedBox(height: 8),
+              const SizedBox(height: 10),
               AnimatedSwitcher(
                 duration: motionDuration(
                   context,
@@ -511,15 +679,21 @@ class HomePage extends StatelessWidget {
                   alignment: Alignment.centerLeft,
                   child: Text(
                     scheduleLabel(l, todaySchedule),
-                    style: theme.textTheme.titleMedium?.copyWith(color: heroFg),
+                    style: theme.textTheme.titleLarge?.copyWith(color: heroFg),
                   ),
                 ),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 12),
+              Divider(
+                height: 1,
+                thickness: 1,
+                color: heroFg.withValues(alpha: 0.14),
+              ),
+              const SizedBox(height: 12),
               Text(
                 l.quickSwitchSlot,
                 style: theme.textTheme.labelMedium?.copyWith(
-                  color: heroFg.withValues(alpha: 0.82),
+                  color: heroFg.withValues(alpha: 0.84),
                 ),
               ),
               const SizedBox(height: 8),
@@ -548,32 +722,34 @@ class HomePage extends StatelessWidget {
               ),
               if (todayCheckIn != null) ...[
                 const SizedBox(height: 14),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: heroFg.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: Wrap(
-                    spacing: 8,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Icon(Icons.task_alt_rounded, color: heroFg, size: 18),
-                      Text(
-                        checkInLabel(l, todayCheckIn),
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          color: heroFg,
-                          fontWeight: FontWeight.w600,
+                SpringPop(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: heroFg.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Wrap(
+                      spacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Icon(Icons.task_alt_rounded, color: heroFg, size: 18),
+                        Text(
+                          checkInLabel(l, todayCheckIn),
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: heroFg,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ],
-              const SizedBox(height: 16),
+              const SizedBox(height: 14),
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
@@ -616,7 +792,7 @@ class HomePage extends StatelessWidget {
                     icon: const Icon(Icons.edit_outlined),
                     label: Text(l.quickEditToday),
                   ),
-                  if (controller.hasOverride(today))
+                  if (canRestoreWeekly)
                     TextButton(
                       key: const ValueKey('home_restore_today'),
                       style: TextButton.styleFrom(foregroundColor: heroFg),
@@ -638,71 +814,73 @@ class HomePage extends StatelessWidget {
               Text(l.todayNutritionTitle, style: theme.textTheme.titleLarge),
               const SizedBox(height: 14),
               if (targets != null) ...[
-                Wrap(
-                  spacing: 16,
-                  runSpacing: 12,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    CalorieRingGauge(
-                      loggedCalories: todayLogged.calories,
-                      targetCalories: targets.daily.calories,
-                      centerTitle: NumberFormat(
-                        '0',
-                        l.localeName,
-                      ).format(todayLogged.calories.round()),
-                      centerSubtitle: l.kcalUnit,
-                      size: 98,
-                    ),
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(minWidth: 160),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            caloriesSummaryLabel(l, targets.daily),
-                            style: theme.textTheme.headlineSmall,
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            macrosSummaryLabel(l, targets.daily),
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            todayLogged.calories >=
-                                    targets.daily.calories * 0.95
-                                ? l.targetReached
-                                : l.remainingKcal(
-                                    NumberFormat('0', l.localeName).format(
-                                      (targets.daily.calories -
-                                              todayLogged.calories)
-                                          .clamp(0, double.infinity)
-                                          .round(),
-                                    ),
-                                  ),
-                            style: theme.textTheme.labelMedium?.copyWith(
-                              color: ink,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
+                _NutritionRingHeader(
+                  logged: todayLogged,
+                  target: targets.daily,
+                  largeText: largeText,
+                  ringSize: 96,
+                  showMacroSummary: true,
                 ),
                 const SizedBox(height: 14),
                 MacroSplitBar(targets: targets.daily),
                 const SizedBox(height: 14),
+                AnimatedMacroBar(
+                  label: l.carbs,
+                  valueText: l.loggedVsTarget(
+                    formatMacroNumber(l, todayLogged.carbsG),
+                    formatMacroNumber(l, targets.daily.carbsG),
+                  ),
+                  logged: todayLogged.carbsG,
+                  target: targets.daily.carbsG,
+                  color: palette.carbs,
+                  trackColor: palette.carbsSoft,
+                ),
+                AnimatedMacroBar(
+                  label: l.protein,
+                  valueText: l.loggedVsTarget(
+                    formatMacroNumber(l, todayLogged.proteinG),
+                    formatMacroNumber(l, targets.daily.proteinG),
+                  ),
+                  logged: todayLogged.proteinG,
+                  target: targets.daily.proteinG,
+                  color: palette.protein,
+                  trackColor: palette.proteinSoft,
+                ),
+                AnimatedMacroBar(
+                  label: l.fat,
+                  valueText: l.loggedVsTarget(
+                    formatMacroNumber(l, todayLogged.fatG),
+                    formatMacroNumber(l, targets.daily.fatG),
+                  ),
+                  logged: todayLogged.fatG,
+                  target: targets.daily.fatG,
+                  color: palette.fat,
+                  trackColor: palette.fatSoft,
+                ),
+                const SizedBox(height: 4),
                 for (final meal in MealType.values)
                   _HomeMealPreviewRow(
+                    key: ValueKey('home_meal_${meal.id}'),
                     meal: meal,
                     target: targets.meals[meal]!,
                     logged: controller.mealTotalsForType(today, meal),
                     hasEntries: controller
                         .mealsForDateAndType(today, meal)
                         .isNotEmpty,
-                    onTap: () => onNavigate(2),
+                    onTap: () => showDialog<void>(
+                      context: context,
+                      barrierDismissible: false,
+                      builder: (_) => MealDialog(
+                        controller: controller,
+                        date: today,
+                        type: meal,
+                        target: targets.meals[meal],
+                        alreadyLogged: controller.mealTotalsForType(
+                          today,
+                          meal,
+                        ),
+                      ),
+                    ),
                   ),
               ] else ...[
                 Text(
@@ -723,7 +901,7 @@ class HomePage extends StatelessWidget {
                 children: [
                   FilledButton.icon(
                     key: const ValueKey('home_open_diet_meals'),
-                    onPressed: () => onNavigate(2),
+                    onPressed: () => widget.onNavigate(2),
                     icon: const Icon(Icons.restaurant_outlined),
                     label: Text(l.openDietMeals),
                   ),
@@ -757,25 +935,11 @@ class HomePage extends StatelessWidget {
                   StatPill(
                     icon: Icons.offline_bolt_outlined,
                     label: l.offlineLabel,
-                    backgroundColor: theme.colorScheme.primaryContainer
-                        .withValues(alpha: 0.65),
+                    backgroundColor: palette.accentSoft,
                     foregroundColor: ink,
                   ),
                   if (weightDelta != null)
-                    StatPill(
-                      icon: weightDelta <= 0
-                          ? Icons.trending_down_rounded
-                          : Icons.trending_up_rounded,
-                      label: l.weightDeltaChange(
-                        formatSignedDelta(weightDelta),
-                      ),
-                      backgroundColor: weightDelta <= 0
-                          ? MacroPalette.proteinSoft
-                          : MacroPalette.carbsSoft,
-                      foregroundColor: weightDelta <= 0
-                          ? MacroPalette.protein
-                          : MacroPalette.carbs,
-                    ),
+                    _weightDeltaPill(context, l, weightDelta),
                 ],
               ),
               const SizedBox(height: 16),
@@ -791,12 +955,14 @@ class HomePage extends StatelessWidget {
                           style: theme.textTheme.titleMedium,
                         ),
                         const SizedBox(height: 4),
-                        Text(
-                          weight == null
-                              ? l.noWeight
-                              : weightLabel(context, weight.kilograms),
-                          style: theme.textTheme.headlineSmall,
-                        ),
+                        if (weight == null)
+                          Text(l.noWeight, style: theme.textTheme.headlineSmall)
+                        else
+                          AnimatedMetricText(
+                            value: weight.kilograms,
+                            format: (v) => weightLabel(context, v),
+                            style: theme.textTheme.headlineSmall,
+                          ),
                         if (weight != null) ...[
                           const SizedBox(height: 4),
                           Text(
@@ -821,7 +987,10 @@ class HomePage extends StatelessWidget {
               ),
               if (controller.weightHistory.length >= 2) ...[
                 const SizedBox(height: 14),
-                WeightTrendSparkline(entries: controller.weightHistory),
+                WeightTrendSparkline(
+                  entries: controller.weightHistory,
+                  rangeLabel: weightRangeText(l, controller.weightHistory),
+                ),
               ],
               const SizedBox(height: 16),
               Wrap(
@@ -830,12 +999,12 @@ class HomePage extends StatelessWidget {
                 children: [
                   FilledButton.icon(
                     key: const ValueKey('home_weight'),
-                    onPressed: () => onNavigate(2),
+                    onPressed: () => widget.onNavigate(2),
                     icon: const Icon(Icons.add),
                     label: Text(l.openDiet),
                   ),
                   OutlinedButton.icon(
-                    onPressed: () => onNavigate(1),
+                    onPressed: () => widget.onNavigate(1),
                     icon: const Icon(Icons.fitness_center),
                     label: Text(l.openPlans),
                   ),
@@ -844,6 +1013,90 @@ class HomePage extends StatelessWidget {
             ],
           ),
         ),
+      ],
+    );
+  }
+}
+
+class _NutritionRingHeader extends StatelessWidget {
+  const _NutritionRingHeader({
+    required this.logged,
+    required this.target,
+    required this.largeText,
+    required this.ringSize,
+    required this.showMacroSummary,
+  });
+
+  final MacroTargets logged;
+  final MacroTargets target;
+  final bool largeText;
+  final double ringSize;
+  final bool showMacroSummary;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final theme = Theme.of(context);
+    final palette = AppSurfacePalette.of(context);
+    final ink = readableAccent(theme.colorScheme.primary, palette.card);
+    final fmt = NumberFormat('0', l.localeName);
+    final status = _calorieStatusLabel(l, logged, target);
+    final isOver =
+        target.calories > 0 && logged.calories > target.calories * 1.05;
+
+    final ring = CalorieRingGauge(
+      loggedCalories: logged.calories,
+      targetCalories: target.calories,
+      centerTitle: fmt.format(logged.calories.round()),
+      centerSubtitle: l.kcalUnit,
+      animatedNumberValue: logged.calories,
+      animatedNumberFormat: (v) => fmt.format(v.round()),
+      semanticsLabel:
+          '${fmt.format(logged.calories.round())} / ${fmt.format(target.calories.round())} ${l.kcalUnit}',
+      size: ringSize,
+    );
+
+    final details = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        AnimatedMetricText(
+          value: target.calories,
+          format: (v) => l.dailyTargetSummary(fmt.format(v.round())),
+          style: theme.textTheme.headlineSmall,
+        ),
+        if (showMacroSummary) ...[
+          const SizedBox(height: 4),
+          Text(
+            macrosSummaryLabel(l, target),
+            style: theme.textTheme.bodyMedium?.copyWith(
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+        if (status.isNotEmpty) ...[
+          const SizedBox(height: 4),
+          Text(
+            status,
+            style: theme.textTheme.labelLarge?.copyWith(
+              color: isOver ? palette.carbs : ink,
+            ),
+          ),
+        ],
+      ],
+    );
+
+    if (largeText) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [ring, const SizedBox(height: 12), details],
+      );
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        ring,
+        const SizedBox(width: 16),
+        Expanded(child: details),
       ],
     );
   }
@@ -868,15 +1121,18 @@ class _HeroSlotChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final duration = motionDuration(context, const Duration(milliseconds: 160));
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      child: TactilePress(
         onTap: onTap,
         borderRadius: BorderRadius.circular(12),
         child: AnimatedContainer(
           duration: duration,
           curve: Curves.easeOutCubic,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          constraints: const BoxConstraints(minHeight: 38),
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
           decoration: BoxDecoration(
             color: selected ? foreground : foreground.withValues(alpha: 0.14),
             borderRadius: BorderRadius.circular(12),
@@ -899,6 +1155,7 @@ class _HeroSlotChip extends StatelessWidget {
 
 class _HomeMealPreviewRow extends StatelessWidget {
   const _HomeMealPreviewRow({
+    super.key,
     required this.meal,
     required this.target,
     required this.logged,
@@ -916,57 +1173,102 @@ class _HomeMealPreviewRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final theme = Theme.of(context);
-    final accent = mealAccentColor(meal);
+    final palette = AppSurfacePalette.of(context);
+    final accent = mealAccentColor(palette, meal);
     final done =
         hasEntries &&
-        (target.calories <= 0 || logged.calories >= target.calories * 0.9);
+        !target.isZero &&
+        logged.calories >= target.calories * 0.95;
+    final ratio = target.calories <= 0
+        ? (hasEntries ? 1.0 : 0.0)
+        : (logged.calories / target.calories).clamp(0.0, 1.0);
+    final duration = motionDuration(context, const Duration(milliseconds: 280));
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
-      child: TactilePress(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(14),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          decoration: BoxDecoration(
-            color: MacroPalette.canvas,
-            borderRadius: BorderRadius.circular(14),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 34,
-                height: 34,
-                decoration: BoxDecoration(
-                  color: accent.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Icon(mealIcon(meal), size: 18, color: accent),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+      child: Semantics(
+        button: true,
+        label: '${mealLabel(l, meal)}, ${macrosSummaryLabel(l, target)}',
+        child: TactilePress(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(14),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+            decoration: BoxDecoration(
+              color: palette.cardSubtle,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
                   children: [
-                    Text(mealLabel(l, meal), style: theme.textTheme.titleSmall),
-                    const SizedBox(height: 2),
-                    Text(
-                      macrosSummaryLabel(l, target),
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
+                    Container(
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                        color: accent.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(10),
                       ),
+                      child: Icon(mealIcon(meal), size: 18, color: accent),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            mealLabel(l, meal),
+                            style: theme.textTheme.titleSmall,
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            macrosSummaryLabel(l, target),
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Icon(
+                      done
+                          ? Icons.check_circle_rounded
+                          : Icons.add_circle_outline_rounded,
+                      size: 20,
+                      color: done
+                          ? palette.protein
+                          : theme.colorScheme.onSurfaceVariant,
                     ),
                   ],
                 ),
-              ),
-              Icon(
-                done ? Icons.check_circle_rounded : Icons.chevron_right_rounded,
-                size: 20,
-                color: done
-                    ? MacroPalette.protein
-                    : theme.colorScheme.onSurfaceVariant,
-              ),
-            ],
+                if (!target.isZero || hasEntries) ...[
+                  const SizedBox(height: 8),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(999),
+                    child: Container(
+                      height: 3,
+                      color: palette.border,
+                      alignment: Alignment.centerLeft,
+                      child: TweenAnimationBuilder<double>(
+                        tween: Tween(end: ratio),
+                        duration: duration,
+                        curve: Curves.easeOutCubic,
+                        builder: (context, animated, _) => FractionallySizedBox(
+                          widthFactor: animated,
+                          child: Container(
+                            color: done ? palette.protein : accent,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
           ),
         ),
       ),
@@ -996,15 +1298,15 @@ class PlansPage extends StatelessWidget {
       await controller.activatePlan(plan.id);
       HapticFeedback.lightImpact();
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(AppLocalizations.of(context).planActivated(plan.name)),
-        ),
+      showFeedbackSnackBar(
+        context,
+        AppLocalizations.of(context).planActivated(plan.name),
       );
     } catch (_) {
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppLocalizations.of(context).planChangeFailed)),
+      showFeedbackSnackBar(
+        context,
+        AppLocalizations.of(context).planChangeFailed,
       );
     }
   }
@@ -1027,9 +1329,11 @@ class PlansPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final theme = Theme.of(context);
-    final ink = readableAccent(theme.colorScheme.primary, Colors.white);
+    final palette = AppSurfacePalette.of(context);
+    final ink = readableAccent(theme.colorScheme.primary, palette.card);
     final todayWeekday = controller.now().weekday;
     final busy = controller.savingPlan || controller.savingSchedule;
+    final largeText = MediaQuery.textScalerOf(context).scale(14) > 17.5;
 
     return PageList(
       children: [
@@ -1063,27 +1367,18 @@ class PlansPage extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(plan.name, style: theme.textTheme.titleLarge),
-                const SizedBox(height: 8),
-                if (plan.active)
-                  StatPill(
-                    icon: Icons.check_circle_outline_rounded,
-                    label: l.currentPlan,
-                    backgroundColor: theme.colorScheme.primaryContainer
-                        .withValues(alpha: 0.7),
-                    foregroundColor: ink,
-                  ),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    if (!plan.active)
-                      OutlinedButton(
-                        key: ValueKey('activate_${plan.id}'),
-                        onPressed: busy ? null : () => _activate(context, plan),
-                        child: Text(l.usePlan),
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Text(
+                          plan.name,
+                          style: theme.textTheme.titleLarge,
+                        ),
                       ),
+                    ),
                     IconButton(
                       key: ValueKey('rename_${plan.id}'),
                       onPressed: busy ? null : () => _edit(context, plan: plan),
@@ -1101,6 +1396,20 @@ class PlansPage extends StatelessWidget {
                     ),
                   ],
                 ),
+                const SizedBox(height: 8),
+                if (plan.active)
+                  StatPill(
+                    icon: Icons.check_circle_outline_rounded,
+                    label: l.currentPlan,
+                    backgroundColor: palette.accentSoft,
+                    foregroundColor: ink,
+                  )
+                else
+                  OutlinedButton(
+                    key: ValueKey('activate_${plan.id}'),
+                    onPressed: busy ? null : () => _activate(context, plan),
+                    child: Text(l.usePlan),
+                  ),
               ],
             ),
           ),
@@ -1120,22 +1429,47 @@ class PlansPage extends StatelessWidget {
                 const SizedBox(height: 14),
                 Text(l.weeklyOverviewTitle, style: theme.textTheme.labelLarge),
                 const SizedBox(height: 8),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    for (var weekday = 1; weekday <= 7; weekday++)
-                      _WeekdayMiniPill(
-                        key: ValueKey('week_pill_$weekday'),
-                        label: calendarWeekdayLabel(l, weekday),
-                        schedule: controller.weeklySchedule(weekday),
-                        isToday: weekday == todayWeekday,
-                        onTap: busy
-                            ? null
-                            : () => _editWeekday(context, weekday),
-                      ),
-                  ],
-                ),
+                if (largeText)
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (var weekday = 1; weekday <= 7; weekday++)
+                        SizedBox(
+                          width: 48,
+                          child: _WeekdayMiniPill(
+                            key: ValueKey('week_pill_$weekday'),
+                            weekdayName: weekdayLabel(l, weekday),
+                            label: calendarWeekdayLabel(l, weekday),
+                            schedule: controller.weeklySchedule(weekday),
+                            isToday: weekday == todayWeekday,
+                            onTap: busy
+                                ? null
+                                : () => _editWeekday(context, weekday),
+                          ),
+                        ),
+                    ],
+                  )
+                else
+                  Row(
+                    children: [
+                      for (var weekday = 1; weekday <= 7; weekday++) ...[
+                        Expanded(
+                          child: _WeekdayMiniPill(
+                            key: ValueKey('week_pill_$weekday'),
+                            weekdayName: weekdayLabel(l, weekday),
+                            label: calendarWeekdayLabel(l, weekday),
+                            schedule: controller.weeklySchedule(weekday),
+                            isToday: weekday == todayWeekday,
+                            onTap: busy
+                                ? null
+                                : () => _editWeekday(context, weekday),
+                          ),
+                        ),
+                        if (weekday < 7) const SizedBox(width: 5),
+                      ],
+                    ],
+                  ),
                 const SizedBox(height: 12),
                 for (var weekday = 1; weekday <= 7; weekday++)
                   _WeekdayListRow(
@@ -1160,12 +1494,14 @@ class PlansPage extends StatelessWidget {
 class _WeekdayMiniPill extends StatelessWidget {
   const _WeekdayMiniPill({
     super.key,
+    required this.weekdayName,
     required this.label,
     required this.schedule,
     required this.isToday,
     required this.onTap,
   });
 
+  final String weekdayName;
   final String label;
   final DaySchedule? schedule;
   final bool isToday;
@@ -1173,43 +1509,67 @@ class _WeekdayMiniPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
     final theme = Theme.of(context);
+    final palette = AppSurfacePalette.of(context);
     final isTraining = schedule?.kind == DayKind.training;
     final isRest = schedule?.kind == DayKind.rest;
     final bg = isTraining
         ? theme.colorScheme.primary
         : isRest
-        ? MacroPalette.restSoft
-        : MacroPalette.canvas;
+        ? palette.restSoft
+        : palette.cardSubtle;
     final fg = isTraining
         ? textOnAccent(theme.colorScheme.primary)
         : isRest
-        ? MacroPalette.rest
+        ? palette.restOnSoft
         : theme.colorScheme.onSurfaceVariant;
 
-    return TactilePress(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
-      child: AnimatedContainer(
-        duration: motionDuration(context, const Duration(milliseconds: 180)),
-        width: 40,
-        height: 44,
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: isToday
-                ? readableAccent(theme.colorScheme.primary, Colors.white)
-                : MacroPalette.cardBorder,
-            width: isToday ? 2 : 1,
+    return Semantics(
+      button: true,
+      label: '$weekdayName, ${scheduleLabel(l, schedule)}',
+      child: TactilePress(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: AnimatedContainer(
+          duration: motionDuration(context, const Duration(milliseconds: 180)),
+          height: 50,
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: isToday
+                  ? readableAccent(theme.colorScheme.primary, palette.card)
+                  : palette.border,
+              width: isToday ? 2 : 1,
+            ),
           ),
-        ),
-        alignment: Alignment.center,
-        child: Text(
-          label,
-          style: theme.textTheme.labelMedium?.copyWith(
-            color: fg,
-            fontWeight: FontWeight.w700,
+          alignment: Alignment.center,
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text(
+                label,
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: fg,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Container(
+                width: 6,
+                height: 6,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: isTraining ? fg : Colors.transparent,
+                  border: isRest
+                      ? Border.all(color: fg, width: 1.4)
+                      : !isTraining
+                      ? Border.all(color: fg.withValues(alpha: 0.35), width: 1)
+                      : null,
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -1234,12 +1594,14 @@ class _WeekdayListRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final theme = Theme.of(context);
+    final palette = AppSurfacePalette.of(context);
     final isTraining = schedule?.kind == DayKind.training;
     final isRest = schedule?.kind == DayKind.rest;
+    final ink = readableAccent(theme.colorScheme.primary, palette.card);
     final iconColor = isTraining
-        ? readableAccent(theme.colorScheme.primary, Colors.white)
+        ? ink
         : isRest
-        ? MacroPalette.rest
+        ? palette.restOnSoft
         : theme.colorScheme.onSurfaceVariant;
 
     return ListTile(
@@ -1250,10 +1612,10 @@ class _WeekdayListRow extends StatelessWidget {
         height: 36,
         decoration: BoxDecoration(
           color: isTraining
-              ? theme.colorScheme.primaryContainer.withValues(alpha: 0.7)
+              ? palette.accentSoft
               : isRest
-              ? MacroPalette.restSoft
-              : MacroPalette.canvas,
+              ? palette.restSoft
+              : palette.cardSubtle,
           borderRadius: BorderRadius.circular(10),
         ),
         child: Icon(
@@ -1269,9 +1631,7 @@ class _WeekdayListRow extends StatelessWidget {
       title: Text(
         weekdayLabel(l, weekday),
         style: isToday
-            ? theme.textTheme.titleMedium?.copyWith(
-                color: readableAccent(theme.colorScheme.primary, Colors.white),
-              )
+            ? theme.textTheme.titleMedium?.copyWith(color: ink)
             : theme.textTheme.titleMedium,
       ),
       subtitle: Text(scheduleLabel(l, schedule)),
@@ -1291,23 +1651,46 @@ class DietPage extends StatefulWidget {
 
 class _DietPageState extends State<DietPage> {
   late DateTime _selectedDate;
+  int _loadSeq = 0;
 
   @override
   void initState() {
     super.initState();
-    _selectedDate = widget.controller.now();
+    final now = widget.controller.now();
+    _selectedDate = DateTime(now.year, now.month, now.day);
+    unawaited(_ensureDateAndPreviousLoaded(_selectedDate));
+  }
+
+  Future<void> _ensureDateAndPreviousLoaded(DateTime target) async {
+    final seq = ++_loadSeq;
+    final dateKey = localDateKey(target);
+    final prevKey = localDateKey(
+      DateTime(target.year, target.month, target.day - 1),
+    );
+    try {
+      await widget.controller.ensureMealsLoaded(dateKey);
+      await widget.controller.ensureMealsLoaded(prevKey);
+    } catch (_) {
+      if (!mounted || seq != _loadSeq) return;
+      showFeedbackSnackBar(context, AppLocalizations.of(context).loadFailed);
+    }
   }
 
   Future<void> _selectDate(DateTime next) async {
     HapticFeedback.selectionClick();
-    setState(() => _selectedDate = next);
+    final normalized = DateTime(next.year, next.month, next.day);
+    setState(() => _selectedDate = normalized);
+    final seq = ++_loadSeq;
+    final dateKey = localDateKey(normalized);
+    final prevKey = localDateKey(
+      DateTime(normalized.year, normalized.month, normalized.day - 1),
+    );
     try {
-      await widget.controller.loadMealsForDate(localDateKey(next));
+      await widget.controller.loadMealsForDate(dateKey);
+      await widget.controller.ensureMealsLoaded(prevKey);
     } catch (_) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppLocalizations.of(context).loadFailed)),
-      );
+      if (!mounted || seq != _loadSeq) return;
+      showFeedbackSnackBar(context, AppLocalizations.of(context).loadFailed);
     }
   }
 
@@ -1327,9 +1710,7 @@ class _DietPageState extends State<DietPage> {
       );
     } catch (_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppLocalizations.of(context).loadFailed)),
-      );
+      showFeedbackSnackBar(context, AppLocalizations.of(context).loadFailed);
     }
   }
 
@@ -1353,27 +1734,59 @@ class _DietPageState extends State<DietPage> {
       );
       HapticFeedback.mediumImpact();
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(l.mealSaved)));
+      showFeedbackSnackBar(context, l.mealSaved);
     } catch (_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(l.saveFailed)));
+      showFeedbackSnackBar(context, l.saveFailed);
     }
   }
 
-  Future<void> _deleteMeal(String date, String id) async {
+  Future<void> _copyYesterday(String fromDate, String toDate) async {
     final l = AppLocalizations.of(context);
     try {
-      await widget.controller.deleteMeal(date, id);
-      HapticFeedback.lightImpact();
+      final copied = await widget.controller.copyMealsFromDate(
+        fromDate,
+        toDate,
+      );
+      if (copied.isEmpty) return;
+      HapticFeedback.mediumImpact();
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(l.mealDeleted)));
+      final ids = copied.map((e) => e.id).toList();
+      showFeedbackSnackBar(
+        context,
+        l.mealsCopied,
+        action: SnackBarAction(
+          label: l.undo,
+          onPressed: () {
+            unawaited(widget.controller.deleteMealsBatch(toDate, ids));
+          },
+        ),
+      );
     } catch (_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(l.saveFailed)));
+      showFeedbackSnackBar(context, l.saveFailed);
+    }
+  }
+
+  Future<void> _deleteMeal(MealEntry entry) async {
+    final l = AppLocalizations.of(context);
+    try {
+      await widget.controller.deleteMeal(entry.date, entry.id);
+      HapticFeedback.lightImpact();
+      if (!mounted) return;
+      showFeedbackSnackBar(
+        context,
+        l.mealDeleted,
+        action: SnackBarAction(
+          label: l.undo,
+          onPressed: () {
+            unawaited(widget.controller.saveMeal(entry));
+          },
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      showFeedbackSnackBar(context, l.saveFailed);
     }
   }
 
@@ -1381,17 +1794,24 @@ class _DietPageState extends State<DietPage> {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final theme = Theme.of(context);
+    final palette = AppSurfacePalette.of(context);
     final controller = widget.controller;
     final now = controller.now();
     final todayKey = localDateKey(now);
     final date = localDateKey(_selectedDate);
+    final prevDate = localDateKey(
+      DateTime(_selectedDate.year, _selectedDate.month, _selectedDate.day - 1),
+    );
     final isToday = date == todayKey;
     final weight = controller.latest;
     final weightDelta = controller.latestWeightDelta;
     final schedule = controller.scheduleForDate(date);
     final targets = controller.nutritionTargetsForDate(date);
     final dailyLogged = controller.mealTotalsForDate(date);
-    final ink = readableAccent(theme.colorScheme.primary, Colors.white);
+    final currentMeals = controller.mealsForDate(date);
+    final yesterdayMeals = controller.mealsForDate(prevDate);
+    final yesterdayTotals = controller.mealTotalsForDate(prevDate);
+    final largeText = MediaQuery.textScalerOf(context).scale(14) > 18;
 
     return PageList(
       children: [
@@ -1406,29 +1826,18 @@ class _DietPageState extends State<DietPage> {
                 children: [
                   Text(l.weightTitle, style: theme.textTheme.titleLarge),
                   if (weightDelta != null)
-                    StatPill(
-                      icon: weightDelta <= 0
-                          ? Icons.trending_down_rounded
-                          : Icons.trending_up_rounded,
-                      label: l.weightDeltaChange(
-                        formatSignedDelta(weightDelta),
-                      ),
-                      backgroundColor: weightDelta <= 0
-                          ? MacroPalette.proteinSoft
-                          : MacroPalette.carbsSoft,
-                      foregroundColor: weightDelta <= 0
-                          ? MacroPalette.protein
-                          : MacroPalette.carbs,
-                    ),
+                    _weightDeltaPill(context, l, weightDelta),
                 ],
               ),
               const SizedBox(height: 10),
-              Text(
-                weight == null
-                    ? l.noWeight
-                    : weightLabel(context, weight.kilograms),
-                style: theme.textTheme.headlineSmall,
-              ),
+              if (weight == null)
+                Text(l.noWeight, style: theme.textTheme.headlineSmall)
+              else
+                AnimatedMetricText(
+                  value: weight.kilograms,
+                  format: (v) => weightLabel(context, v),
+                  style: theme.textTheme.headlineSmall,
+                ),
               if (weight != null) ...[
                 const SizedBox(height: 4),
                 Text(
@@ -1440,7 +1849,10 @@ class _DietPageState extends State<DietPage> {
               ],
               if (controller.weightHistory.length >= 2) ...[
                 const SizedBox(height: 14),
-                WeightTrendSparkline(entries: controller.weightHistory),
+                WeightTrendSparkline(
+                  entries: controller.weightHistory,
+                  rangeLabel: weightRangeText(l, controller.weightHistory),
+                ),
               ],
               const SizedBox(height: 16),
               FilledButton.icon(
@@ -1490,7 +1902,11 @@ class _DietPageState extends State<DietPage> {
                   OutlinedButton.icon(
                     key: const ValueKey('diet_prev_day'),
                     onPressed: () => _selectDate(
-                      _selectedDate.subtract(const Duration(days: 1)),
+                      DateTime(
+                        _selectedDate.year,
+                        _selectedDate.month,
+                        _selectedDate.day - 1,
+                      ),
                     ),
                     icon: const Icon(Icons.chevron_left),
                     label: Text(l.previousDay),
@@ -1503,13 +1919,37 @@ class _DietPageState extends State<DietPage> {
                     ),
                   OutlinedButton.icon(
                     key: const ValueKey('diet_next_day'),
-                    onPressed: () =>
-                        _selectDate(_selectedDate.add(const Duration(days: 1))),
+                    onPressed: () => _selectDate(
+                      DateTime(
+                        _selectedDate.year,
+                        _selectedDate.month,
+                        _selectedDate.day + 1,
+                      ),
+                    ),
                     icon: const Icon(Icons.chevron_right),
                     label: Text(l.nextDay),
                   ),
                 ],
               ),
+              if (currentMeals.isEmpty && yesterdayMeals.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                FilledButton.tonalIcon(
+                  key: const ValueKey('copy_yesterday_meals'),
+                  onPressed: controller.savingMeal
+                      ? null
+                      : () => _copyYesterday(prevDate, date),
+                  icon: const Icon(Icons.content_copy_rounded),
+                  label: Text(
+                    l.copyYesterdayMeals(
+                      yesterdayMeals.length,
+                      NumberFormat(
+                        '0',
+                        l.localeName,
+                      ).format(yesterdayTotals.calories.round()),
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
         ),
@@ -1521,51 +1961,12 @@ class _DietPageState extends State<DietPage> {
               Text(l.nutritionFormulaTitle, style: theme.textTheme.titleLarge),
               const SizedBox(height: 14),
               if (targets != null) ...[
-                Wrap(
-                  spacing: 16,
-                  runSpacing: 12,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    CalorieRingGauge(
-                      loggedCalories: dailyLogged.calories,
-                      targetCalories: targets.daily.calories,
-                      centerTitle: NumberFormat(
-                        '0',
-                        l.localeName,
-                      ).format(dailyLogged.calories.round()),
-                      centerSubtitle: l.kcalUnit,
-                      size: 102,
-                    ),
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(minWidth: 160),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            caloriesSummaryLabel(l, targets.daily),
-                            style: theme.textTheme.titleLarge,
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            dailyLogged.calories >=
-                                    targets.daily.calories * 0.95
-                                ? l.targetReached
-                                : l.remainingKcal(
-                                    NumberFormat('0', l.localeName).format(
-                                      (targets.daily.calories -
-                                              dailyLogged.calories)
-                                          .clamp(0, double.infinity)
-                                          .round(),
-                                    ),
-                                  ),
-                            style: theme.textTheme.labelLarge?.copyWith(
-                              color: ink,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
+                _NutritionRingHeader(
+                  logged: dailyLogged,
+                  target: targets.daily,
+                  largeText: largeText,
+                  ringSize: 100,
+                  showMacroSummary: false,
                 ),
                 const SizedBox(height: 16),
                 AnimatedMacroBar(
@@ -1576,8 +1977,8 @@ class _DietPageState extends State<DietPage> {
                   ),
                   logged: dailyLogged.carbsG,
                   target: targets.daily.carbsG,
-                  color: MacroPalette.carbs,
-                  trackColor: MacroPalette.carbsSoft,
+                  color: palette.carbs,
+                  trackColor: palette.carbsSoft,
                 ),
                 AnimatedMacroBar(
                   label: l.protein,
@@ -1587,8 +1988,8 @@ class _DietPageState extends State<DietPage> {
                   ),
                   logged: dailyLogged.proteinG,
                   target: targets.daily.proteinG,
-                  color: MacroPalette.protein,
-                  trackColor: MacroPalette.proteinSoft,
+                  color: palette.protein,
+                  trackColor: palette.proteinSoft,
                 ),
                 AnimatedMacroBar(
                   label: l.fat,
@@ -1598,8 +1999,8 @@ class _DietPageState extends State<DietPage> {
                   ),
                   logged: dailyLogged.fatG,
                   target: targets.daily.fatG,
-                  color: MacroPalette.fat,
-                  trackColor: MacroPalette.fatSoft,
+                  color: palette.fat,
+                  trackColor: palette.fatSoft,
                 ),
               ] else ...[
                 Text(
@@ -1632,11 +2033,22 @@ class _DietPageState extends State<DietPage> {
             ],
           ),
         ),
-        Text(l.dailyMeals, style: theme.textTheme.titleLarge),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(l.dailyMeals, style: theme.textTheme.titleLarge),
+            const SizedBox(height: 4),
+            Text(
+              l.swipeToDeleteHint,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
         for (final meal in MealType.values)
           _MealSectionCard(
             meal: meal,
-            date: date,
             entries: controller.mealsForDateAndType(date, meal),
             logged: controller.mealTotalsForType(date, meal),
             target: targets?.meals[meal],
@@ -1649,20 +2061,37 @@ class _DietPageState extends State<DietPage> {
                 date: date,
                 type: meal,
                 target: targets?.meals[meal],
+                alreadyLogged: controller.mealTotalsForType(date, meal),
               ),
             ),
-            onEdit: (entry) => showDialog<void>(
-              context: context,
-              barrierDismissible: false,
-              builder: (_) => MealDialog(
-                controller: controller,
-                date: date,
-                type: meal,
-                existing: entry,
-                target: targets?.meals[meal],
-              ),
-            ),
-            onDelete: (entry) => _deleteMeal(date, entry.id),
+            onEdit: (entry) {
+              final others = controller
+                  .mealsForDateAndType(date, meal)
+                  .where((item) => item.id != entry.id)
+                  .fold(
+                    MacroTargets.zero,
+                    (total, item) =>
+                        total +
+                        MacroTargets(
+                          carbsG: item.carbsG,
+                          proteinG: item.proteinG,
+                          fatG: item.fatG,
+                        ),
+                  );
+              showDialog<void>(
+                context: context,
+                barrierDismissible: false,
+                builder: (_) => MealDialog(
+                  controller: controller,
+                  date: date,
+                  type: meal,
+                  existing: entry,
+                  target: targets?.meals[meal],
+                  alreadyLogged: others,
+                ),
+              );
+            },
+            onDelete: _deleteMeal,
             onQuickLog:
                 targets?.meals[meal] != null && !targets!.meals[meal]!.isZero
                 ? () => _quickLogTarget(date, meal, targets.meals[meal]!)
@@ -1676,7 +2105,6 @@ class _DietPageState extends State<DietPage> {
 class _MealSectionCard extends StatelessWidget {
   const _MealSectionCard({
     required this.meal,
-    required this.date,
     required this.entries,
     required this.logged,
     required this.target,
@@ -1688,7 +2116,6 @@ class _MealSectionCard extends StatelessWidget {
   });
 
   final MealType meal;
-  final String date;
   final List<MealEntry> entries;
   final MacroTargets logged;
   final MacroTargets? target;
@@ -1702,7 +2129,8 @@ class _MealSectionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final theme = Theme.of(context);
-    final accent = mealAccentColor(meal);
+    final palette = AppSurfacePalette.of(context);
+    final accent = mealAccentColor(palette, meal);
     final goalMet =
         target != null &&
         !target!.isZero &&
@@ -1734,11 +2162,13 @@ class _MealSectionCard extends StatelessWidget {
                 ),
                 Text(mealLabel(l, meal), style: theme.textTheme.titleMedium),
                 if (goalMet)
-                  StatPill(
-                    icon: Icons.check_circle_rounded,
-                    label: l.targetReached,
-                    backgroundColor: MacroPalette.proteinSoft,
-                    foregroundColor: MacroPalette.protein,
+                  SpringPop(
+                    child: StatPill(
+                      icon: Icons.check_circle_rounded,
+                      label: l.targetReached,
+                      backgroundColor: palette.proteinSoft,
+                      foregroundColor: palette.proteinOnSoft,
+                    ),
                   ),
               ],
             ),
@@ -1767,35 +2197,57 @@ class _MealSectionCard extends StatelessWidget {
               for (final entry in entries)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 6),
-                  child: Material(
-                    color: MacroPalette.canvas,
+                  child: ClipRRect(
                     borderRadius: BorderRadius.circular(14),
-                    clipBehavior: Clip.antiAlias,
-                    child: ListTile(
-                      key: ValueKey('meal_entry_${entry.id}'),
-                      contentPadding: const EdgeInsets.fromLTRB(12, 2, 4, 2),
-                      title: Text(
-                        entry.foodName,
-                        style: theme.textTheme.titleSmall,
+                    child: Dismissible(
+                      key: ValueKey('dismiss_${entry.id}'),
+                      direction: busy
+                          ? DismissDirection.none
+                          : DismissDirection.endToStart,
+                      background: Container(
+                        alignment: Alignment.centerRight,
+                        padding: const EdgeInsets.only(right: 18),
+                        color: theme.colorScheme.errorContainer,
+                        child: Icon(
+                          Icons.delete_outline,
+                          color: theme.colorScheme.onErrorContainer,
+                        ),
                       ),
-                      subtitle: Text(
-                        entry.note.isEmpty
-                            ? macrosSummaryLabel(
-                                l,
-                                MacroTargets(
-                                  carbsG: entry.carbsG,
-                                  proteinG: entry.proteinG,
-                                  fatG: entry.fatG,
-                                ),
-                              )
-                            : '${macrosSummaryLabel(l, MacroTargets(carbsG: entry.carbsG, proteinG: entry.proteinG, fatG: entry.fatG))}\n${entry.note}',
-                      ),
-                      onTap: busy ? null : () => onEdit(entry),
-                      trailing: IconButton(
-                        key: ValueKey('delete_meal_${entry.id}'),
-                        tooltip: l.deleteMeal,
-                        onPressed: busy ? null : () => onDelete(entry),
-                        icon: const Icon(Icons.delete_outline),
+                      onDismissed: (_) => onDelete(entry),
+                      child: Material(
+                        color: palette.cardSubtle,
+                        child: ListTile(
+                          key: ValueKey('meal_entry_${entry.id}'),
+                          contentPadding: const EdgeInsets.fromLTRB(
+                            12,
+                            2,
+                            4,
+                            2,
+                          ),
+                          title: Text(
+                            entry.foodName,
+                            style: theme.textTheme.titleSmall,
+                          ),
+                          subtitle: Text(
+                            entry.note.isEmpty
+                                ? macrosSummaryLabel(
+                                    l,
+                                    MacroTargets(
+                                      carbsG: entry.carbsG,
+                                      proteinG: entry.proteinG,
+                                      fatG: entry.fatG,
+                                    ),
+                                  )
+                                : '${macrosSummaryLabel(l, MacroTargets(carbsG: entry.carbsG, proteinG: entry.proteinG, fatG: entry.fatG))}\n${entry.note}',
+                          ),
+                          onTap: busy ? null : () => onEdit(entry),
+                          trailing: IconButton(
+                            key: ValueKey('delete_meal_${entry.id}'),
+                            tooltip: l.deleteMeal,
+                            onPressed: busy ? null : () => onDelete(entry),
+                            icon: const Icon(Icons.delete_outline),
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -1868,11 +2320,16 @@ class _CalendarPageState extends State<CalendarPage> {
       _selected = DateTime.parse(entry.date);
       _focused = _selected;
     });
-    _scroll.jumpTo(0);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final detail = _detailKey.currentContext;
-      if (detail != null) Scrollable.ensureVisible(detail);
+      if (detail != null) {
+        Scrollable.ensureVisible(
+          detail,
+          duration: motionDuration(context, const Duration(milliseconds: 260)),
+          curve: Curves.easeOutCubic,
+        );
+      }
     });
   }
 
@@ -1881,14 +2338,10 @@ class _CalendarPageState extends State<CalendarPage> {
       await widget.controller.completeDate(date);
       HapticFeedback.mediumImpact();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppLocalizations.of(context).checkInSaved)),
-      );
+      showFeedbackSnackBar(context, AppLocalizations.of(context).checkInSaved);
     } catch (_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppLocalizations.of(context).checkInFailed)),
-      );
+      showFeedbackSnackBar(context, AppLocalizations.of(context).checkInFailed);
     }
   }
 
@@ -1919,14 +2372,13 @@ class _CalendarPageState extends State<CalendarPage> {
       await widget.controller.removeCheckIn(date);
       HapticFeedback.lightImpact();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppLocalizations.of(context).checkInRemoved)),
+      showFeedbackSnackBar(
+        context,
+        AppLocalizations.of(context).checkInRemoved,
       );
     } catch (_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppLocalizations.of(context).checkInFailed)),
-      );
+      showFeedbackSnackBar(context, AppLocalizations.of(context).checkInFailed);
     }
   }
 
@@ -1935,14 +2387,13 @@ class _CalendarPageState extends State<CalendarPage> {
       await widget.controller.restoreDateSchedule(date);
       HapticFeedback.lightImpact();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppLocalizations.of(context).scheduleRestored)),
+      showFeedbackSnackBar(
+        context,
+        AppLocalizations.of(context).scheduleRestored,
       );
     } catch (_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppLocalizations.of(context).saveFailed)),
-      );
+      showFeedbackSnackBar(context, AppLocalizations.of(context).saveFailed);
     }
   }
 
@@ -1950,6 +2401,7 @@ class _CalendarPageState extends State<CalendarPage> {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final theme = Theme.of(context);
+    final palette = AppSurfacePalette.of(context);
     final controller = widget.controller;
     final date = localDateKey(_selected);
     final overridden = controller.hasOverride(date);
@@ -1969,6 +2421,7 @@ class _CalendarPageState extends State<CalendarPage> {
       _focused.month,
     );
     final streak = controller.currentStreak;
+    final markerColor = readableAccent(theme.colorScheme.primary, palette.card);
 
     return PageList(
       controller: _scroll,
@@ -1985,22 +2438,22 @@ class _CalendarPageState extends State<CalendarPage> {
                     key: const ValueKey('calendar_month_training'),
                     icon: Icons.fitness_center_rounded,
                     label: l.monthTrainingCount(monthCounts.training),
-                    backgroundColor: MacroPalette.proteinSoft,
-                    foregroundColor: MacroPalette.protein,
+                    backgroundColor: palette.proteinSoft,
+                    foregroundColor: palette.proteinOnSoft,
                   ),
                   StatPill(
                     key: const ValueKey('calendar_month_rest'),
                     icon: Icons.spa_outlined,
                     label: l.monthRestCount(monthCounts.rest),
-                    backgroundColor: MacroPalette.restSoft,
-                    foregroundColor: MacroPalette.rest,
+                    backgroundColor: palette.restSoft,
+                    foregroundColor: palette.restOnSoft,
                   ),
                   if (streak > 0)
                     StatPill(
                       icon: Icons.local_fire_department_rounded,
                       label: l.streakDays(streak),
-                      backgroundColor: MacroPalette.carbsSoft,
-                      foregroundColor: MacroPalette.carbs,
+                      backgroundColor: palette.carbsSoft,
+                      foregroundColor: palette.carbsOnSoft,
                     ),
                 ],
               ),
@@ -2041,11 +2494,11 @@ class _CalendarPageState extends State<CalendarPage> {
                     fontWeight: FontWeight.w700,
                   ),
                   todayDecoration: BoxDecoration(
-                    color: theme.colorScheme.primaryContainer,
+                    color: palette.accentSoft,
                     shape: BoxShape.circle,
                   ),
                   todayTextStyle: TextStyle(
-                    color: theme.colorScheme.onPrimaryContainer,
+                    color: markerColor,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
@@ -2068,10 +2521,7 @@ class _CalendarPageState extends State<CalendarPage> {
                     final selected = isSameDay(day, _selected);
                     final color = selected
                         ? theme.colorScheme.onPrimary
-                        : readableAccent(
-                            theme.colorScheme.primary,
-                            Colors.white,
-                          );
+                        : markerColor;
                     return Positioned(
                       bottom: 6,
                       child: Semantics(
@@ -2091,13 +2541,24 @@ class _CalendarPageState extends State<CalendarPage> {
                   },
                 ),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 10),
               Wrap(
                 spacing: 16,
                 runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Text(l.calendarTrainingLegend),
-                  Text(l.calendarRestLegend),
+                  _CalendarLegendItem(
+                    color: markerColor,
+                    filled: true,
+                    label: l.calendarTrainingLegend
+                        .replaceFirst('● ', '')
+                        .trim(),
+                  ),
+                  _CalendarLegendItem(
+                    color: markerColor,
+                    filled: false,
+                    label: l.calendarRestLegend.replaceFirst('○ ', '').trim(),
+                  ),
                 ],
               ),
             ],
@@ -2182,15 +2643,10 @@ class _CalendarPageState extends State<CalendarPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                dateLabel(context, _selected),
-                style: theme.textTheme.titleLarge,
-              ),
-              const SizedBox(height: 12),
-              Text(l.dateScheduleTitle, style: theme.textTheme.titleMedium),
-              const SizedBox(height: 8),
+              Text(l.dateScheduleTitle, style: theme.textTheme.titleLarge),
+              const SizedBox(height: 10),
               Text(scheduleLabel(l, schedule)),
-              const SizedBox(height: 8),
+              const SizedBox(height: 6),
               Text(
                 overridden
                     ? l.dateOverrideLabel
@@ -2201,7 +2657,7 @@ class _CalendarPageState extends State<CalendarPage> {
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 14),
               Text(l.dateOverrideHelp),
               const SizedBox(height: 12),
               Wrap(
@@ -2210,8 +2666,7 @@ class _CalendarPageState extends State<CalendarPage> {
                 children: [
                   FilledButton.icon(
                     key: const ValueKey('edit_date_schedule'),
-                    onPressed:
-                        controller.savingPlan || controller.savingSchedule
+                    onPressed: busy
                         ? null
                         : () => showDialog<void>(
                             context: context,
@@ -2229,10 +2684,7 @@ class _CalendarPageState extends State<CalendarPage> {
                   if (overridden)
                     TextButton(
                       key: const ValueKey('restore_schedule'),
-                      onPressed:
-                          controller.savingPlan || controller.savingSchedule
-                          ? null
-                          : () => _restore(date),
+                      onPressed: busy ? null : () => _restore(date),
                       child: Text(l.restoreWeekly),
                     ),
                 ],
@@ -2248,31 +2700,34 @@ class _CalendarPageState extends State<CalendarPage> {
               const SizedBox(height: 12),
               if (monthly.isEmpty) Text(l.noMonthCheckIns),
               for (final item in monthly)
-                ListTile(
-                  key: ValueKey('history_${item.date}'),
-                  contentPadding: EdgeInsets.zero,
-                  leading: Container(
-                    width: 36,
-                    height: 36,
-                    decoration: BoxDecoration(
-                      color: item.kind == DayKind.training
-                          ? MacroPalette.proteinSoft
-                          : MacroPalette.restSoft,
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Icon(
-                      item.kind == DayKind.training
-                          ? Icons.task_alt
-                          : Icons.spa_outlined,
-                      size: 18,
-                      color: item.kind == DayKind.training
-                          ? MacroPalette.protein
-                          : MacroPalette.rest,
-                    ),
-                  ),
-                  title: Text(dateLabel(context, DateTime.parse(item.date))),
-                  subtitle: Text(checkInLabel(l, item)),
+                TactilePress(
                   onTap: () => _showHistory(item),
+                  borderRadius: BorderRadius.circular(12),
+                  child: ListTile(
+                    key: ValueKey('history_${item.date}'),
+                    contentPadding: EdgeInsets.zero,
+                    leading: Container(
+                      width: 36,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        color: item.kind == DayKind.training
+                            ? palette.proteinSoft
+                            : palette.restSoft,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Icon(
+                        item.kind == DayKind.training
+                            ? Icons.task_alt
+                            : Icons.spa_outlined,
+                        size: 18,
+                        color: item.kind == DayKind.training
+                            ? palette.proteinOnSoft
+                            : palette.restOnSoft,
+                      ),
+                    ),
+                    title: Text(dateLabel(context, DateTime.parse(item.date))),
+                    subtitle: Text(checkInLabel(l, item)),
+                  ),
                 ),
             ],
           ),
@@ -2288,6 +2743,36 @@ class _CalendarPageState extends State<CalendarPage> {
   }
 }
 
+class _CalendarLegendItem extends StatelessWidget {
+  const _CalendarLegendItem({
+    required this.color,
+    required this.filled,
+    required this.label,
+  });
+
+  final Color color;
+  final bool filled;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Container(
+        width: 8,
+        height: 8,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: filled ? color : Colors.transparent,
+          border: Border.all(color: color, width: 1.6),
+        ),
+      ),
+      const SizedBox(width: 6),
+      Text(label, style: Theme.of(context).textTheme.bodyMedium),
+    ],
+  );
+}
+
 class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key, required this.controller});
   final AppController controller;
@@ -2295,7 +2780,9 @@ class SettingsPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final theme = Theme.of(context);
-    final ink = readableAccent(theme.colorScheme.primary, Colors.white);
+    final palette = AppSurfacePalette.of(context);
+    final ink = readableAccent(theme.colorScheme.primary, palette.card);
+    final largeText = MediaQuery.textScalerOf(context).scale(14) > 18;
     final trainingPreview = MacroTargets(
       carbsG: controller.nutritionConfig.trainingRates.carbsPerKg,
       proteinG: controller.nutritionConfig.trainingRates.proteinPerKg,
@@ -2308,43 +2795,149 @@ class SettingsPage extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              Text(l.themeTitle, style: theme.textTheme.titleLarge),
+              const SizedBox(height: 12),
+              if (largeText)
+                DropdownButton<ThemeMode>(
+                  key: const ValueKey('theme_mode_selector'),
+                  value: controller.themeMode,
+                  isExpanded: true,
+                  items: [
+                    DropdownMenuItem(
+                      value: ThemeMode.system,
+                      child: Text(l.themeSystem),
+                    ),
+                    DropdownMenuItem(
+                      value: ThemeMode.light,
+                      child: Text(l.themeLight),
+                    ),
+                    DropdownMenuItem(
+                      value: ThemeMode.dark,
+                      child: Text(l.themeDark),
+                    ),
+                  ],
+                  onChanged: controller.savingThemeMode
+                      ? null
+                      : (mode) async {
+                          if (mode == null) return;
+                          try {
+                            await controller.setThemeMode(mode);
+                          } catch (_) {
+                            if (!context.mounted) return;
+                            showFeedbackSnackBar(
+                              context,
+                              AppLocalizations.of(context).saveFailed,
+                            );
+                          }
+                        },
+                )
+              else
+                SizedBox(
+                  width: double.infinity,
+                  child: SegmentedButton<ThemeMode>(
+                    key: const ValueKey('theme_mode_selector'),
+                    showSelectedIcon: false,
+                    segments: [
+                      ButtonSegment(
+                        value: ThemeMode.system,
+                        label: Text(
+                          l.themeSystem,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      ButtonSegment(
+                        value: ThemeMode.light,
+                        label: Text(
+                          l.themeLight,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      ButtonSegment(
+                        value: ThemeMode.dark,
+                        label: Text(
+                          l.themeDark,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                    selected: {controller.themeMode},
+                    onSelectionChanged: controller.savingThemeMode
+                        ? null
+                        : (selection) async {
+                            HapticFeedback.selectionClick();
+                            try {
+                              await controller.setThemeMode(selection.first);
+                            } catch (_) {
+                              if (!context.mounted) return;
+                              showFeedbackSnackBar(
+                                context,
+                                AppLocalizations.of(context).saveFailed,
+                              );
+                            }
+                          },
+                  ),
+                ),
+              const SizedBox(height: 8),
+              Text(
+                l.themeHelp,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        ),
+        SectionCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
               Text(l.languageTitle, style: theme.textTheme.titleLarge),
               const SizedBox(height: 12),
-              DropdownButton<LanguageMode>(
-                key: const ValueKey('language_selector'),
-                value: controller.languageMode,
-                isExpanded: true,
-                items: [
-                  DropdownMenuItem(
-                    value: LanguageMode.system,
-                    child: Text(l.languageSystem),
+              InputDecorator(
+                decoration: const InputDecoration(
+                  contentPadding: EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 4,
                   ),
-                  DropdownMenuItem(
-                    value: LanguageMode.zh,
-                    child: Text(l.languageChinese),
-                  ),
-                  DropdownMenuItem(
-                    value: LanguageMode.en,
-                    child: Text(l.languageEnglish),
-                  ),
-                ],
-                onChanged: controller.savingLanguage
-                    ? null
-                    : (mode) async {
-                        if (mode == null) return;
-                        try {
-                          await controller.setLanguage(mode);
-                        } catch (_) {
-                          if (!context.mounted) return;
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(
+                ),
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<LanguageMode>(
+                    key: const ValueKey('language_selector'),
+                    value: controller.languageMode,
+                    isExpanded: true,
+                    items: [
+                      DropdownMenuItem(
+                        value: LanguageMode.system,
+                        child: Text(l.languageSystem),
+                      ),
+                      DropdownMenuItem(
+                        value: LanguageMode.zh,
+                        child: Text(l.languageChinese),
+                      ),
+                      DropdownMenuItem(
+                        value: LanguageMode.en,
+                        child: Text(l.languageEnglish),
+                      ),
+                    ],
+                    onChanged: controller.savingLanguage
+                        ? null
+                        : (mode) async {
+                            if (mode == null) return;
+                            try {
+                              await controller.setLanguage(mode);
+                            } catch (_) {
+                              if (!context.mounted) return;
+                              showFeedbackSnackBar(
+                                context,
                                 AppLocalizations.of(context).saveFailed,
-                              ),
-                            ),
-                          );
-                        }
-                      },
+                              );
+                            }
+                          },
+                  ),
+                ),
               ),
               const SizedBox(height: 8),
               Text(
@@ -2363,9 +2956,7 @@ class SettingsPage extends StatelessWidget {
               Container(
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: theme.colorScheme.primaryContainer.withValues(
-                    alpha: 0.65,
-                  ),
+                  color: palette.accentSoft,
                   borderRadius: BorderRadius.circular(14),
                 ),
                 child: Icon(Icons.calculate_outlined, color: ink, size: 22),
@@ -2469,6 +3060,7 @@ class SettingsPage extends StatelessWidget {
                 key: const ValueKey('edit_accent'),
                 onPressed: () => showDialog<void>(
                   context: context,
+                  barrierDismissible: false,
                   builder: (_) => AccentColorEditor(controller: controller),
                 ),
                 icon: const Icon(Icons.tune_rounded),

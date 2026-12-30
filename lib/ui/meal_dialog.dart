@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
 
 import '../domain/models.dart';
 import '../l10n/app_localizations.dart';
 import '../services/calculation_service.dart';
 import 'app_controller.dart';
+import 'app_theme.dart';
 import 'labels.dart';
 
 class MealDialog extends StatefulWidget {
@@ -14,6 +17,7 @@ class MealDialog extends StatefulWidget {
     required this.type,
     this.existing,
     this.target,
+    this.alreadyLogged = MacroTargets.zero,
   });
 
   final AppController controller;
@@ -21,6 +25,7 @@ class MealDialog extends StatefulWidget {
   final MealType type;
   final MealEntry? existing;
   final MacroTargets? target;
+  final MacroTargets? alreadyLogged;
 
   @override
   State<MealDialog> createState() => _MealDialogState();
@@ -43,11 +48,16 @@ class _MealDialogState extends State<MealDialog> {
   late final TextEditingController _note = TextEditingController(
     text: widget.existing?.note ?? '',
   );
+  List<MealEntry> _suggestions = const [];
   bool _saving = false;
   bool _failed = false;
 
-  static String _fmt(double value) =>
-      value == value.roundToDouble() ? value.toStringAsFixed(0) : '$value';
+  static String _fmt(double value) {
+    final clean = (value * 10).round() / 10;
+    return clean == clean.roundToDouble()
+        ? clean.toStringAsFixed(0)
+        : clean.toStringAsFixed(1);
+  }
 
   double? _parseGram(String raw) {
     final trimmed = raw.trim();
@@ -57,6 +67,34 @@ class _MealDialogState extends State<MealDialog> {
       return null;
     }
     return value;
+  }
+
+  MacroTargets _draftTargets() => MacroTargets(
+    carbsG: _parseGram(_carbs.text) ?? 0,
+    proteinG: _parseGram(_protein.text) ?? 0,
+    fatG: _parseGram(_fat.text) ?? 0,
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.existing == null) {
+      _loadSuggestions();
+    }
+  }
+
+  Future<void> _loadSuggestions() async {
+    try {
+      final items = await widget.controller.frequentFoods(
+        type: widget.type,
+        limit: 6,
+      );
+      if (mounted && items.isNotEmpty) {
+        setState(() => _suggestions = items);
+      }
+    } catch (_) {
+      // Ignore quick-pick load failures gracefully.
+    }
   }
 
   @override
@@ -69,16 +107,32 @@ class _MealDialogState extends State<MealDialog> {
     super.dispose();
   }
 
+  void _applySuggestion(MealEntry suggestion) {
+    HapticFeedback.selectionClick();
+    setState(() {
+      _food.text = suggestion.foodName;
+      _carbs.text = _fmt(suggestion.carbsG);
+      _protein.text = _fmt(suggestion.proteinG);
+      _fat.text = _fmt(suggestion.fatG);
+      _note.text = suggestion.note;
+    });
+  }
+
   void _fillTarget(AppLocalizations l) {
     final target = widget.target;
     if (target == null) return;
+    final logged = widget.alreadyLogged;
+    final fillTargets = logged != null && !logged.isZero
+        ? target.remainingFrom(logged)
+        : target;
+    HapticFeedback.selectionClick();
     setState(() {
       if (_food.text.trim().isEmpty) {
         _food.text = l.onTargetFoodName(mealLabel(l, widget.type));
       }
-      _carbs.text = _fmt(target.carbsG);
-      _protein.text = _fmt(target.proteinG);
-      _fat.text = _fmt(target.fatG);
+      _carbs.text = _fmt(fillTargets.carbsG);
+      _protein.text = _fmt(fillTargets.proteinG);
+      _fat.text = _fmt(fillTargets.fatG);
     });
   }
 
@@ -104,7 +158,9 @@ class _MealDialogState extends State<MealDialog> {
       final messenger = ScaffoldMessenger.of(context);
       final message = AppLocalizations.of(context).mealSaved;
       Navigator.of(context).pop();
-      messenger.showSnackBar(SnackBar(content: Text(message)));
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(message)));
     } catch (_) {
       if (mounted) {
         setState(() {
@@ -119,7 +175,14 @@ class _MealDialogState extends State<MealDialog> {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final theme = Theme.of(context);
+    final surface = AppSurfacePalette.of(context);
     final target = widget.target;
+    final logged = widget.alreadyLogged;
+    final hasLogged = logged != null && !logged.isZero;
+    final draft = _draftTargets();
+    final remaining = target != null && !target.isZero
+        ? target.remainingFrom((logged ?? MacroTargets.zero) + draft)
+        : null;
 
     return PopScope(
       canPop: !_saving,
@@ -145,10 +208,81 @@ class _MealDialogState extends State<MealDialog> {
                   OutlinedButton(
                     key: const ValueKey('fill_meal_target'),
                     onPressed: _saving ? null : () => _fillTarget(l),
-                    child: Text(l.fillMealTarget),
+                    child: Text(
+                      hasLogged ? l.fillRemainingTarget : l.fillMealTarget,
+                    ),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 14),
                 ],
+                if (widget.existing == null && _suggestions.isNotEmpty) ...[
+                  Text(
+                    l.frequentFoodsTitle,
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (var i = 0; i < _suggestions.length; i++)
+                        ActionChip(
+                          key: ValueKey('frequent_food_$i'),
+                          label: Text(
+                            _suggestions[i].foodName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          onPressed: _saving
+                              ? null
+                              : () => _applySuggestion(_suggestions[i]),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                ],
+                Container(
+                  key: const ValueKey('meal_live_preview'),
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: surface.cardSubtle,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: surface.border),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        l.mealLiveCalories(
+                          NumberFormat(
+                            '0',
+                            l.localeName,
+                          ).format(draft.calories.round()),
+                        ),
+                        style: theme.textTheme.labelLarge?.copyWith(
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                      if (remaining != null) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          l.mealRemainingPreview(
+                            formatMacroNumber(l, remaining.carbsG),
+                            formatMacroNumber(l, remaining.proteinG),
+                            formatMacroNumber(l, remaining.fatG),
+                          ),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
                 TextFormField(
                   key: const ValueKey('meal_food_name'),
                   controller: _food,
@@ -181,6 +315,7 @@ class _MealDialogState extends State<MealDialog> {
                     hintText: '0',
                     errorMaxLines: 3,
                   ),
+                  onChanged: (_) => setState(() {}),
                   validator: (value) => _parseGram(value ?? '') == null
                       ? l.macroGramInvalid
                       : null,
@@ -199,6 +334,7 @@ class _MealDialogState extends State<MealDialog> {
                     hintText: '0',
                     errorMaxLines: 3,
                   ),
+                  onChanged: (_) => setState(() {}),
                   validator: (value) => _parseGram(value ?? '') == null
                       ? l.macroGramInvalid
                       : null,
@@ -217,6 +353,7 @@ class _MealDialogState extends State<MealDialog> {
                     hintText: '0',
                     errorMaxLines: 3,
                   ),
+                  onChanged: (_) => setState(() {}),
                   validator: (value) => _parseGram(value ?? '') == null
                       ? l.macroGramInvalid
                       : null,

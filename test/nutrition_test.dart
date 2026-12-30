@@ -125,5 +125,31 @@ void main() {
       ),
       throwsArgumentError,
     );
+    expect(
+      () => service.calculateForSchedule(
+        weightKg: 501,
+        schedule: const DaySchedule(kind: DayKind.rest),
+        config: NutritionConfig.defaults,
+      ),
+      throwsArgumentError,
+    );
+  });
+
+  test('MacroTargets addition and remainingFrom avoid float drift', () {
+    const a = MacroTargets(carbsG: 0.1, proteinG: 16.8, fatG: 5.2);
+    const b = MacroTargets(carbsG: 0.2, proteinG: 16.8, fatG: 5.2);
+    final sum = a + b + b;
+    expect(sum.carbsG, 0.5);
+    expect(sum.proteinG, 50.4);
+    expect(sum.fatG, 15.6);
+
+    final rem = const MacroTargets(
+      carbsG: 50,
+      proteinG: 30,
+      fatG: 10,
+    ).remainingFrom(const MacroTargets(carbsG: 55, proteinG: 12.4, fatG: 3.3));
+    expect(rem.carbsG, 0);
+    expect(rem.proteinG, 17.6);
+    expect(rem.fatG, 6.7);
   });
 }

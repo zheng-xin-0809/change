@@ -17,10 +17,20 @@ class MacroTargets {
 
   bool get isZero => carbsG == 0 && proteinG == 0 && fatG == 0;
 
+  static double round1(double value) => (value * 10).round() / 10;
+
   MacroTargets operator +(MacroTargets other) => MacroTargets(
-    carbsG: carbsG + other.carbsG,
-    proteinG: proteinG + other.proteinG,
-    fatG: fatG + other.fatG,
+    carbsG: round1(carbsG + other.carbsG),
+    proteinG: round1(proteinG + other.proteinG),
+    fatG: round1(fatG + other.fatG),
+  );
+
+  MacroTargets remainingFrom(MacroTargets logged) => MacroTargets(
+    carbsG: carbsG > logged.carbsG ? round1(carbsG - logged.carbsG) : 0,
+    proteinG: proteinG > logged.proteinG
+        ? round1(proteinG - logged.proteinG)
+        : 0,
+    fatG: fatG > logged.fatG ? round1(fatG - logged.fatG) : 0,
   );
 }
 
@@ -72,16 +82,12 @@ class ConfigurableCalculationService implements CalculationService {
   @override
   bool get isAvailable => true;
 
-  static double _round1(double value) => (value * 10).round() / 10;
-
   CalculationResult calculateForSchedule({
     required double weightKg,
     required DaySchedule schedule,
     required NutritionConfig config,
   }) {
-    if (!weightKg.isFinite || weightKg <= 0) {
-      throw ArgumentError('Weight must be positive');
-    }
+    validatedWeightKg(weightKg);
     validateSchedule(schedule);
     config.validate();
 
@@ -91,17 +97,19 @@ class ConfigurableCalculationService implements CalculationService {
     final scenario = AllocationScenarioId.fromSchedule(schedule);
     final split = config.splitFor(scenario);
 
-    final dailyCarbs = _round1(weightKg * rates.carbsPerKg);
-    final dailyProtein = _round1(weightKg * rates.proteinPerKg);
-    final dailyFat = _round1(weightKg * rates.fatPerKg);
+    final dailyCarbs = MacroTargets.round1(weightKg * rates.carbsPerKg);
+    final dailyProtein = MacroTargets.round1(weightKg * rates.proteinPerKg);
+    final dailyFat = MacroTargets.round1(weightKg * rates.fatPerKg);
 
     final meals = <MealType, MacroTargets>{};
     for (final meal in MealType.values) {
       final share = split.forMeal(meal);
       meals[meal] = MacroTargets(
-        carbsG: _round1(dailyCarbs * share.carbsPercent / 100),
-        proteinG: _round1(dailyProtein * share.proteinPercent / 100),
-        fatG: _round1(dailyFat * share.fatPercent / 100),
+        carbsG: MacroTargets.round1(dailyCarbs * share.carbsPercent / 100),
+        proteinG: MacroTargets.round1(
+          dailyProtein * share.proteinPercent / 100,
+        ),
+        fatG: MacroTargets.round1(dailyFat * share.fatPercent / 100),
       );
     }
 

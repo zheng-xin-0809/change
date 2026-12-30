@@ -378,5 +378,70 @@
     }
   },
   "weeklyOverviewTitle": "Week at a glance",
-  "kcalUnit": "kcal"
+  "kcalUnit": "kcal",
+  "themeTitle": "Appearance",
+  "themeSystem": "System",
+  "themeLight": "Light",
+  "themeDark": "Dark",
+  "themeHelp": "Choose light or dark appearance, or follow your device setting.",
+  "toggleThemeTooltip": "Switch light/dark appearance",
+  "frequentFoodsTitle": "Quick pick recent foods",
+  "mealLiveCalories": "This item: ~{kcal} kcal",
+  "@mealLiveCalories": {
+    "placeholders": {
+      "kcal": {
+        "type": "String"
+      }
+    }
+  },
+  "mealRemainingPreview": "Meal left: C {carbs}g · P {protein}g · F {fat}g",
+  "@mealRemainingPreview": {
+    "placeholders": {
+      "carbs": {
+        "type": "String"
+      },
+      "protein": {
+        "type": "String"
+      },
+      "fat": {
+        "type": "String"
+      }
+    }
+  },
+  "fillRemainingTarget": "Fill remaining target",
+  "copyYesterdayMeals": "Copy yesterday ({count} items · {kcal} kcal)",
+  "@copyYesterdayMeals": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "kcal": {
+        "type": "String"
+      }
+    }
+  },
+  "mealsCopied": "Copied yesterday’s meals",
+  "undo": "Undo",
+  "weightInvalidRange": "Enter a valid weight between 0 and 500 kg",
+  "weightUnchanged": "Same as last",
+  "overTargetKcal": "+{kcal} kcal over",
+  "@overTargetKcal": {
+    "placeholders": {
+      "kcal": {
+        "type": "String"
+      }
+    }
+  },
+  "weightRangeLabel": "{min}–{max} kg",
+  "@weightRangeLabel": {
+    "placeholders": {
+      "min": {
+        "type": "String"
+      },
+      "max": {
+        "type": "String"
+      }
+    }
+  },
+  "swipeToDeleteHint": "Swipe left or tap delete; undo available"
 }

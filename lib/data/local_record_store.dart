@@ -30,7 +30,10 @@ abstract interface class RecordStore {
   Future<void> deleteCheckIn(String date);
   Future<List<MealEntry>> mealsForDate(String date);
   Future<MealEntry> saveMeal(MealEntry entry);
+  Future<List<MealEntry>> saveMealsBatch(List<MealEntry> entries);
   Future<void> deleteMeal(String id);
+  Future<void> deleteMealsBatch(List<String> ids);
+  Future<List<MealEntry>> frequentFoods({MealType? type, int limit = 6});
   Future<void> close();
 }
 
@@ -174,13 +177,8 @@ class LocalRecordStore implements RecordStore {
 
   @override
   Future<void> saveWeight(WeightEntry entry) async {
-    final parsed = DateTime.tryParse(entry.date);
-    if (parsed == null ||
-        localDateKey(parsed) != entry.date ||
-        !entry.kilograms.isFinite ||
-        entry.kilograms <= 0) {
-      throw ArgumentError('Invalid weight entry');
-    }
+    validatedLocalDate(entry.date);
+    validatedWeightKg(entry.kilograms);
     await _database.insert('weight_entries', {
       'local_date': entry.date,
       'kilograms': entry.kilograms,
@@ -292,6 +290,43 @@ class LocalRecordStore implements RecordStore {
   }
 
   @override
+  Future<List<MealEntry>> saveMealsBatch(List<MealEntry> entries) async {
+    if (entries.isEmpty) return const [];
+    final prepared = <MealEntry>[];
+    for (final entry in entries) {
+      final normalized = validatedMealEntry(entry);
+      final id = normalized.id.isEmpty ? _randomId() : normalized.id;
+      prepared.add(
+        MealEntry(
+          id: id,
+          date: normalized.date,
+          type: normalized.type,
+          foodName: normalized.foodName,
+          carbsG: normalized.carbsG,
+          proteinG: normalized.proteinG,
+          fatG: normalized.fatG,
+          note: normalized.note,
+        ),
+      );
+    }
+    await _database.transaction((txn) async {
+      for (final saved in prepared) {
+        await txn.insert('meal_entries', {
+          'id': saved.id,
+          'local_date': saved.date,
+          'meal_type_id': saved.type.id,
+          'food_name': saved.foodName,
+          'carbs_g': saved.carbsG,
+          'protein_g': saved.proteinG,
+          'fat_g': saved.fatG,
+          'note': saved.note,
+        }, conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+    });
+    return prepared;
+  }
+
+  @override
   Future<void> deleteMeal(String id) async {
     if (id.trim().isEmpty) {
       throw ArgumentError('Meal ID cannot be empty');
@@ -299,6 +334,70 @@ class LocalRecordStore implements RecordStore {
     await _database.transaction((txn) async {
       await txn.delete('meal_entries', where: 'id = ?', whereArgs: [id]);
     });
+  }
+
+  @override
+  Future<void> deleteMealsBatch(List<String> ids) async {
+    if (ids.isEmpty) return;
+    for (final id in ids) {
+      if (id.trim().isEmpty) {
+        throw ArgumentError('Meal ID cannot be empty');
+      }
+    }
+    await _database.transaction((txn) async {
+      for (final id in ids) {
+        await txn.delete('meal_entries', where: 'id = ?', whereArgs: [id]);
+      }
+    });
+  }
+
+  @override
+  Future<List<MealEntry>> frequentFoods({MealType? type, int limit = 6}) async {
+    if (limit <= 0) return const [];
+    final results = <MealEntry>[];
+    final seen = <(String, double, double, double)>{};
+
+    void appendRows(List<Map<String, Object?>> rows) {
+      for (final row in rows) {
+        if (results.length >= limit) break;
+        final entry = _meal(row);
+        final key = (entry.foodName, entry.carbsG, entry.proteinG, entry.fatG);
+        if (seen.add(key)) {
+          results.add(entry);
+        }
+      }
+    }
+
+    if (type != null) {
+      final typedRows = await _database.rawQuery(
+        '''
+        SELECT id, local_date, meal_type_id, food_name, carbs_g, protein_g, fat_g, note, MAX(rowid) AS latest_rowid
+        FROM meal_entries
+        WHERE meal_type_id = ?
+        GROUP BY food_name, carbs_g, protein_g, fat_g
+        ORDER BY COUNT(*) DESC, latest_rowid DESC
+        LIMIT ?
+        ''',
+        [type.id, limit],
+      );
+      appendRows(typedRows);
+    }
+
+    if (results.length < limit) {
+      final allRows = await _database.rawQuery(
+        '''
+        SELECT id, local_date, meal_type_id, food_name, carbs_g, protein_g, fat_g, note, MAX(rowid) AS latest_rowid
+        FROM meal_entries
+        GROUP BY food_name, carbs_g, protein_g, fat_g
+        ORDER BY COUNT(*) DESC, latest_rowid DESC
+        LIMIT ?
+        ''',
+        [limit],
+      );
+      appendRows(allRows);
+    }
+
+    return results;
   }
 
   DaySchedule _schedule(Map<String, Object?> row) => DaySchedule(
