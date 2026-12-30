@@ -12,6 +12,7 @@ abstract interface class RecordStore {
   Future<void> initialize();
   Future<WeightEntry?> latestWeight();
   Future<List<WeightEntry>> recentWeights({int limit = 14});
+  Future<List<WeightEntry>> allWeights();
   Future<WeightEntry?> weightFor(String date);
   Future<void> saveWeight(WeightEntry entry);
   Future<List<TrainingPlan>> plans();
@@ -22,6 +23,7 @@ abstract interface class RecordStore {
   Future<List<PlanDay>> planDays(String planId);
   Future<List<DayOverride>> dayOverrides();
   Future<void> savePlanDay(PlanDay day);
+  Future<void> savePlanDaysBatch(String planId, List<PlanDay> days);
   Future<void> saveDayOverride(DayOverride day);
   Future<void> clearDayOverride(String date);
   Future<DaySchedule?> scheduleForDate(String planId, String date);
@@ -29,11 +31,21 @@ abstract interface class RecordStore {
   Future<void> saveCheckIn(CheckIn entry);
   Future<void> deleteCheckIn(String date);
   Future<List<MealEntry>> mealsForDate(String date);
+  Future<List<MealEntry>> allMeals();
+  Future<List<MealEntry>> mealsInRange(String startDate, String endDate);
   Future<MealEntry> saveMeal(MealEntry entry);
   Future<List<MealEntry>> saveMealsBatch(List<MealEntry> entries);
   Future<void> deleteMeal(String id);
   Future<void> deleteMealsBatch(List<String> ids);
   Future<List<MealEntry>> frequentFoods({MealType? type, int limit = 6});
+  Future<void> replaceAllData({
+    required List<TrainingPlan> plans,
+    required List<PlanDay> planDays,
+    required List<DayOverride> dayOverrides,
+    required List<WeightEntry> weights,
+    required List<CheckIn> checkIns,
+    required List<MealEntry> meals,
+  });
   Future<void> close();
 }
 
@@ -166,6 +178,15 @@ class LocalRecordStore implements RecordStore {
   }
 
   @override
+  Future<List<WeightEntry>> allWeights() async {
+    final rows = await _database.query(
+      'weight_entries',
+      orderBy: 'local_date ASC',
+    );
+    return rows.map(_weight).toList();
+  }
+
+  @override
   Future<WeightEntry?> weightFor(String date) async {
     final rows = await _database.query(
       'weight_entries',
@@ -256,6 +277,28 @@ class LocalRecordStore implements RecordStore {
       where: 'local_date = ?',
       whereArgs: [date],
       orderBy: 'rowid ASC',
+    );
+    return rows.map(_meal).toList();
+  }
+
+  @override
+  Future<List<MealEntry>> allMeals() async {
+    final rows = await _database.query(
+      'meal_entries',
+      orderBy: 'local_date ASC, rowid ASC',
+    );
+    return rows.map(_meal).toList();
+  }
+
+  @override
+  Future<List<MealEntry>> mealsInRange(String startDate, String endDate) async {
+    validatedLocalDate(startDate);
+    validatedLocalDate(endDate);
+    final rows = await _database.query(
+      'meal_entries',
+      where: 'local_date >= ? AND local_date <= ?',
+      whereArgs: [startDate, endDate],
+      orderBy: 'local_date ASC, rowid ASC',
     );
     return rows.map(_meal).toList();
   }
@@ -470,6 +513,33 @@ class LocalRecordStore implements RecordStore {
   }
 
   @override
+  Future<void> savePlanDaysBatch(String planId, List<PlanDay> days) async {
+    final seenWeekdays = <int>{};
+    for (final day in days) {
+      if (day.planId != planId) {
+        throw ArgumentError('PlanDay planId does not match target planId');
+      }
+      if (day.weekday < 1 || day.weekday > 7) {
+        throw ArgumentError('Invalid weekday');
+      }
+      if (!seenWeekdays.add(day.weekday)) {
+        throw ArgumentError('Duplicate weekday in plan days batch');
+      }
+      validateSchedule(day.schedule);
+    }
+    await _database.transaction((txn) async {
+      await _requirePlan(txn, planId);
+      for (final day in days) {
+        await txn.insert('plan_days', {
+          'plan_id': day.planId,
+          'weekday': day.weekday,
+          ..._scheduleRow(day.schedule),
+        }, conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+    });
+  }
+
+  @override
   Future<void> saveDayOverride(DayOverride day) async {
     validatedLocalDate(day.date);
     validateSchedule(day.schedule);
@@ -598,6 +668,152 @@ class LocalRecordStore implements RecordStore {
         }
         return _plans(txn);
       });
+
+  @override
+  Future<void> replaceAllData({
+    required List<TrainingPlan> plans,
+    required List<PlanDay> planDays,
+    required List<DayOverride> dayOverrides,
+    required List<WeightEntry> weights,
+    required List<CheckIn> checkIns,
+    required List<MealEntry> meals,
+  }) async {
+    final normalizedPlans = <TrainingPlan>[];
+    final planIds = <String>{};
+    var activeCount = 0;
+    for (final plan in plans) {
+      final id = plan.id.trim();
+      if (id.isEmpty) {
+        throw ArgumentError('Plan ID cannot be empty');
+      }
+      if (!planIds.add(id)) {
+        throw ArgumentError('Duplicate plan ID: $id');
+      }
+      final name = validatedPlanName(plan.name);
+      if (plan.active) activeCount++;
+      normalizedPlans.add(
+        TrainingPlan(id: id, name: name, active: plan.active),
+      );
+    }
+    if (activeCount > 1) {
+      throw ArgumentError('At most one active plan is allowed');
+    }
+
+    final normalizedPlanDays = <PlanDay>[];
+    final seenPlanDays = <(String, int)>{};
+    for (final day in planDays) {
+      final planId = day.planId.trim();
+      if (!planIds.contains(planId)) {
+        throw ArgumentError('PlanDay references unknown planId: ${day.planId}');
+      }
+      if (day.weekday < 1 || day.weekday > 7) {
+        throw ArgumentError('Invalid weekday');
+      }
+      if (!seenPlanDays.add((planId, day.weekday))) {
+        throw ArgumentError('Duplicate plan day for $planId/${day.weekday}');
+      }
+      validateSchedule(day.schedule);
+      normalizedPlanDays.add(
+        PlanDay(planId: planId, weekday: day.weekday, schedule: day.schedule),
+      );
+    }
+
+    final seenOverrideDates = <String>{};
+    for (final override in dayOverrides) {
+      validatedLocalDate(override.date);
+      if (!seenOverrideDates.add(override.date)) {
+        throw ArgumentError('Duplicate day override date: ${override.date}');
+      }
+      validateSchedule(override.schedule);
+    }
+
+    final seenWeightDates = <String>{};
+    for (final weight in weights) {
+      validatedLocalDate(weight.date);
+      validatedWeightKg(weight.kilograms);
+      if (!seenWeightDates.add(weight.date)) {
+        throw ArgumentError('Duplicate weight date: ${weight.date}');
+      }
+    }
+
+    final seenCheckInDates = <String>{};
+    for (final checkIn in checkIns) {
+      validateCheckIn(checkIn);
+      if (!seenCheckInDates.add(checkIn.date)) {
+        throw ArgumentError('Duplicate check-in date: ${checkIn.date}');
+      }
+    }
+
+    final normalizedMeals = <MealEntry>[];
+    final seenMealIds = <String>{};
+    for (final meal in meals) {
+      final normalized = validatedMealEntry(meal);
+      if (normalized.id.isEmpty) {
+        throw ArgumentError('Meal ID cannot be empty');
+      }
+      if (!seenMealIds.add(normalized.id)) {
+        throw ArgumentError('Duplicate meal ID: ${normalized.id}');
+      }
+      normalizedMeals.add(normalized);
+    }
+
+    await _database.transaction((txn) async {
+      await txn.delete('photos');
+      await txn.delete('meal_entries');
+      await txn.delete('check_ins');
+      await txn.delete('weight_entries');
+      await txn.delete('day_overrides');
+      await txn.delete('plan_days');
+      await txn.delete('training_plans');
+
+      for (final plan in normalizedPlans) {
+        await txn.insert('training_plans', {
+          'id': plan.id,
+          'name': plan.name,
+          'active': plan.active ? 1 : 0,
+        });
+      }
+      for (final day in normalizedPlanDays) {
+        await txn.insert('plan_days', {
+          'plan_id': day.planId,
+          'weekday': day.weekday,
+          ..._scheduleRow(day.schedule),
+        });
+      }
+      for (final override in dayOverrides) {
+        await txn.insert('day_overrides', {
+          'local_date': override.date,
+          ..._scheduleRow(override.schedule),
+        });
+      }
+      for (final weight in weights) {
+        await txn.insert('weight_entries', {
+          'local_date': weight.date,
+          'kilograms': weight.kilograms,
+        });
+      }
+      for (final checkIn in checkIns) {
+        await txn.insert('check_ins', {
+          'local_date': checkIn.date,
+          'kind': checkIn.kind.name,
+          'body_part_ids': encodeIds(checkIn.bodyParts.map((part) => part.id)),
+          'completed_at': checkIn.completedAt.toUtc().toIso8601String(),
+        });
+      }
+      for (final meal in normalizedMeals) {
+        await txn.insert('meal_entries', {
+          'id': meal.id,
+          'local_date': meal.date,
+          'meal_type_id': meal.type.id,
+          'food_name': meal.foodName,
+          'carbs_g': meal.carbsG,
+          'protein_g': meal.proteinG,
+          'fat_g': meal.fatG,
+          'note': meal.note,
+        });
+      }
+    });
+  }
 
   @override
   Future<void> close() async {

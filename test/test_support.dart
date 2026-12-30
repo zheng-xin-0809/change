@@ -83,6 +83,35 @@ class MemoryRecordStore implements RecordStore {
   }
 
   @override
+  Future<List<MealEntry>> allMeals() async {
+    final entries = savedMeals.values.toList();
+    final indexed = [for (var i = 0; i < entries.length; i++) (i, entries[i])]
+      ..sort((a, b) {
+        final byDate = a.$2.date.compareTo(b.$2.date);
+        return byDate != 0 ? byDate : a.$1.compareTo(b.$1);
+      });
+    return [for (final (_, meal) in indexed) meal];
+  }
+
+  @override
+  Future<List<MealEntry>> mealsInRange(String startDate, String endDate) async {
+    validatedLocalDate(startDate);
+    validatedLocalDate(endDate);
+    final entries = savedMeals.values.toList();
+    final indexed =
+        [
+          for (var i = 0; i < entries.length; i++)
+            if (entries[i].date.compareTo(startDate) >= 0 &&
+                entries[i].date.compareTo(endDate) <= 0)
+              (i, entries[i]),
+        ]..sort((a, b) {
+          final byDate = a.$2.date.compareTo(b.$2.date);
+          return byDate != 0 ? byDate : a.$1.compareTo(b.$1);
+        });
+    return [for (final (_, meal) in indexed) meal];
+  }
+
+  @override
   Future<MealEntry> saveMeal(MealEntry entry) async {
     if (failSave) throw StateError('Storage write failed');
     final normalized = validatedMealEntry(entry);
@@ -242,6 +271,30 @@ class MemoryRecordStore implements RecordStore {
   }
 
   @override
+  Future<void> savePlanDaysBatch(String planId, List<PlanDay> batchDays) async {
+    final seenWeekdays = <int>{};
+    for (final day in batchDays) {
+      if (day.planId != planId) {
+        throw ArgumentError('PlanDay planId does not match target planId');
+      }
+      if (day.weekday < 1 || day.weekday > 7) {
+        throw ArgumentError('Invalid weekday');
+      }
+      if (!seenWeekdays.add(day.weekday)) {
+        throw ArgumentError('Duplicate weekday in plan days batch');
+      }
+      validateSchedule(day.schedule);
+    }
+    if (failSave) throw StateError('Storage write failed');
+    if (!savedPlans.any((plan) => plan.id == planId)) {
+      throw StateError('Plan no longer exists');
+    }
+    for (final day in batchDays) {
+      days['${day.planId}_${day.weekday}'] = day;
+    }
+  }
+
+  @override
   Future<void> saveDayOverride(DayOverride day) async {
     if (failSave) throw StateError('Storage write failed');
     validatedLocalDate(day.date);
@@ -277,6 +330,12 @@ class MemoryRecordStore implements RecordStore {
         ? sorted.sublist(sorted.length - limit)
         : sorted;
     return slice.map((key) => weights[key]!).toList();
+  }
+
+  @override
+  Future<List<WeightEntry>> allWeights() async {
+    final sorted = weights.keys.toList()..sort();
+    return sorted.map((key) => weights[key]!).toList();
   }
 
   @override
@@ -349,6 +408,120 @@ class MemoryRecordStore implements RecordStore {
       );
     }
     return plans();
+  }
+
+  @override
+  Future<void> replaceAllData({
+    required List<TrainingPlan> plans,
+    required List<PlanDay> planDays,
+    required List<DayOverride> dayOverrides,
+    required List<WeightEntry> weights,
+    required List<CheckIn> checkIns,
+    required List<MealEntry> meals,
+  }) async {
+    final normalizedPlans = <TrainingPlan>[];
+    final planIds = <String>{};
+    var activeCount = 0;
+    for (final plan in plans) {
+      final id = plan.id.trim();
+      if (id.isEmpty) {
+        throw ArgumentError('Plan ID cannot be empty');
+      }
+      if (!planIds.add(id)) {
+        throw ArgumentError('Duplicate plan ID: $id');
+      }
+      final name = validatedPlanName(plan.name);
+      if (plan.active) activeCount++;
+      normalizedPlans.add(
+        TrainingPlan(id: id, name: name, active: plan.active),
+      );
+    }
+    if (activeCount > 1) {
+      throw ArgumentError('At most one active plan is allowed');
+    }
+
+    final normalizedPlanDays = <PlanDay>[];
+    final seenPlanDays = <(String, int)>{};
+    for (final day in planDays) {
+      final planId = day.planId.trim();
+      if (!planIds.contains(planId)) {
+        throw ArgumentError('PlanDay references unknown planId: ${day.planId}');
+      }
+      if (day.weekday < 1 || day.weekday > 7) {
+        throw ArgumentError('Invalid weekday');
+      }
+      if (!seenPlanDays.add((planId, day.weekday))) {
+        throw ArgumentError('Duplicate plan day for $planId/${day.weekday}');
+      }
+      validateSchedule(day.schedule);
+      normalizedPlanDays.add(
+        PlanDay(planId: planId, weekday: day.weekday, schedule: day.schedule),
+      );
+    }
+
+    final seenOverrideDates = <String>{};
+    for (final override in dayOverrides) {
+      validatedLocalDate(override.date);
+      if (!seenOverrideDates.add(override.date)) {
+        throw ArgumentError('Duplicate day override date: ${override.date}');
+      }
+      validateSchedule(override.schedule);
+    }
+
+    final seenWeightDates = <String>{};
+    for (final weight in weights) {
+      validatedLocalDate(weight.date);
+      validatedWeightKg(weight.kilograms);
+      if (!seenWeightDates.add(weight.date)) {
+        throw ArgumentError('Duplicate weight date: ${weight.date}');
+      }
+    }
+
+    final seenCheckInDates = <String>{};
+    for (final checkIn in checkIns) {
+      validateCheckIn(checkIn);
+      if (!seenCheckInDates.add(checkIn.date)) {
+        throw ArgumentError('Duplicate check-in date: ${checkIn.date}');
+      }
+    }
+
+    final normalizedMeals = <MealEntry>[];
+    final seenMealIds = <String>{};
+    for (final meal in meals) {
+      final normalized = validatedMealEntry(meal);
+      if (normalized.id.isEmpty) {
+        throw ArgumentError('Meal ID cannot be empty');
+      }
+      if (!seenMealIds.add(normalized.id)) {
+        throw ArgumentError('Duplicate meal ID: ${normalized.id}');
+      }
+      normalizedMeals.add(normalized);
+    }
+
+    if (failSave || failPlans) throw StateError('Storage write failed');
+
+    savedPlans = normalizedPlans;
+    days
+      ..clear()
+      ..addEntries(
+        normalizedPlanDays.map(
+          (day) => MapEntry('${day.planId}_${day.weekday}', day),
+        ),
+      );
+    overrides
+      ..clear()
+      ..addEntries(
+        dayOverrides.map((override) => MapEntry(override.date, override)),
+      );
+    this.weights
+      ..clear()
+      ..addEntries(weights.map((weight) => MapEntry(weight.date, weight)));
+    savedCheckIns
+      ..clear()
+      ..addEntries(checkIns.map((checkIn) => MapEntry(checkIn.date, checkIn)));
+    savedMeals
+      ..clear()
+      ..addEntries(normalizedMeals.map((meal) => MapEntry(meal.id, meal)));
   }
 
   @override

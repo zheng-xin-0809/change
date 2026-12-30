@@ -88,7 +88,7 @@ python tools/dev.py build
 - 营养公式偏好：SharedPreferencesAsync，以 JSON 保存训练日/休息日 `g/kg` 系数与各场景四餐分配比例（`nutrition_config`），数据损坏或未配置时回退默认可编辑模板。
 - 餐食记录：SQLite `meal_entries` 表（沿用 schema version 1，覆盖安装无需迁移），按本地日期和固定餐次 ID 保存食物名称、碳水/蛋白质/脂肪克数和备注；自由文本不自动翻译。
 - 文件基础目录：path_provider 的 App 私有 documents/media。当前版本不请求相册或摄像头权限，也尚未存照片。后续会复制所选/所拍照片到该目录，数据库只记录相对路径，避免临时文件过期。
-- 已关闭 Android 自动备份，第一版不提供云同步或导出恢复。卸载 / 清除应用数据会删除内容；同签名覆盖安装通常保留记录。
+- 已关闭 Android 自动备份，不提供云同步；设置页内置**离线 JSON 备份与恢复**（复制到剪贴板 / 粘贴原子恢复），卸载或换机前可随时手动备份本地记录。同签名覆盖安装保留原有记录。
 
 应用固定文字使用 Flutter gen-l10n 的 ARB 资源。动作、部位、餐次和训练时段使用固定 ID，显示名称独立本地化；用户输入不自动翻译。公式接口位于 lib/services/calculation_service.dart，未配置服务只返回不可用并抛出明确异常，不生成任何营养目标。
 

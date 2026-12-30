@@ -8,11 +8,13 @@ import 'package:table_calendar/table_calendar.dart';
 
 import '../domain/models.dart';
 import '../domain/nutrition_config.dart';
+import '../domain/plan_templates.dart';
 import '../l10n/app_localizations.dart';
 import '../services/calculation_service.dart';
 import 'accent_color_editor.dart';
 import 'app_controller.dart';
 import 'app_theme.dart';
+import 'backup_dialog.dart';
 import 'labels.dart';
 import 'meal_dialog.dart';
 import 'motion.dart';
@@ -31,15 +33,11 @@ class AppShell extends StatefulWidget {
 
 class _AppShellState extends State<AppShell> {
   int _index = 0;
-  int _previousIndex = 0;
 
   void _go(int value) {
     if (_index == value) return;
     HapticFeedback.selectionClick();
-    setState(() {
-      _previousIndex = _index;
-      _index = value;
-    });
+    setState(() => _index = value);
   }
 
   Future<void> _toggleTheme(BuildContext context) async {
@@ -87,13 +85,13 @@ class _AppShellState extends State<AppShell> {
       Icons.calendar_month_rounded,
       Icons.settings_rounded,
     ];
-    final content = switch (_index) {
-      0 => HomePage(controller: widget.controller, onNavigate: _go),
-      1 => PlansPage(controller: widget.controller),
-      2 => DietPage(controller: widget.controller),
-      3 => CalendarPage(controller: widget.controller),
-      _ => SettingsPage(controller: widget.controller),
-    };
+    final pages = [
+      HomePage(controller: widget.controller, onNavigate: _go),
+      PlansPage(controller: widget.controller),
+      DietPage(controller: widget.controller),
+      CalendarPage(controller: widget.controller),
+      SettingsPage(controller: widget.controller),
+    ];
     return PopScope(
       canPop: _index == 0,
       onPopInvokedWithResult: (didPop, result) {
@@ -138,10 +136,9 @@ class _AppShellState extends State<AppShell> {
             alignment: Alignment.topCenter,
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 720),
-              child: SmoothTabSwitcher(
-                tabIndex: _index,
-                previousIndex: _previousIndex,
-                child: content,
+              child: PreservedTabSwitcher(
+                currentIndex: _index,
+                children: pages,
               ),
             ),
           ),
@@ -893,6 +890,37 @@ class _HomePageState extends State<HomePage> {
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
                 ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    if (weight == null)
+                      FilledButton.tonalIcon(
+                        key: const ValueKey('home_setup_weight'),
+                        onPressed: () => _quickRecordWeight(context, today),
+                        icon: const Icon(Icons.monitor_weight_outlined),
+                        label: Text(l.quickSetupWeight),
+                      ),
+                    if (todaySchedule == null)
+                      FilledButton.tonalIcon(
+                        key: const ValueKey('home_setup_schedule'),
+                        onPressed: busy
+                            ? null
+                            : () => showDialog<void>(
+                                context: context,
+                                barrierDismissible: false,
+                                builder: (_) => ScheduleDialog(
+                                  controller: controller,
+                                  title: dateLabel(context, now),
+                                  date: today,
+                                ),
+                              ),
+                        icon: const Icon(Icons.event_note_outlined),
+                        label: Text(l.quickSetupSchedule),
+                      ),
+                  ],
+                ),
               ],
               const SizedBox(height: 14),
               Wrap(
@@ -990,6 +1018,11 @@ class _HomePageState extends State<HomePage> {
                 WeightTrendSparkline(
                   entries: controller.weightHistory,
                   rangeLabel: weightRangeText(l, controller.weightHistory),
+                  averageLabel: controller.averageRecentWeight == null
+                      ? null
+                      : l.weightAvgLabel(
+                          formatMacroNumber(l, controller.averageRecentWeight!),
+                        ),
                 ),
               ],
               const SizedBox(height: 16),
@@ -1325,6 +1358,27 @@ class PlansPage extends StatelessWidget {
     );
   }
 
+  Future<void> _applyTemplate(BuildContext context, PlanTemplateId id) async {
+    try {
+      await controller.applyWeeklyTemplate(buildWeeklyTemplate(id));
+      HapticFeedback.mediumImpact();
+      if (!context.mounted) return;
+      showFeedbackSnackBar(
+        context,
+        AppLocalizations.of(context).templateApplied,
+      );
+    } catch (_) {
+      if (!context.mounted) return;
+      showFeedbackSnackBar(context, AppLocalizations.of(context).saveFailed);
+    }
+  }
+
+  String _templateLabel(AppLocalizations l, PlanTemplateId id) => switch (id) {
+    PlanTemplateId.ppl => l.templatePpl,
+    PlanTemplateId.upperLower => l.templateUpperLower,
+    PlanTemplateId.threeDay => l.templateThreeDay,
+  };
+
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
@@ -1425,6 +1479,30 @@ class PlansPage extends StatelessWidget {
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  l.templateQuickApplyTitle,
+                  style: theme.textTheme.labelLarge,
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    for (final template in weeklyPlanTemplates)
+                      ActionChip(
+                        key: ValueKey('template_${template.id.name}'),
+                        avatar: const Icon(
+                          Icons.auto_awesome_outlined,
+                          size: 16,
+                        ),
+                        label: Text(_templateLabel(l, template.id)),
+                        onPressed: busy
+                            ? null
+                            : () => _applyTemplate(context, template.id),
+                      ),
+                  ],
                 ),
                 const SizedBox(height: 14),
                 Text(l.weeklyOverviewTitle, style: theme.textTheme.labelLarge),
@@ -1852,6 +1930,11 @@ class _DietPageState extends State<DietPage> {
                 WeightTrendSparkline(
                   entries: controller.weightHistory,
                   rangeLabel: weightRangeText(l, controller.weightHistory),
+                  averageLabel: controller.averageRecentWeight == null
+                      ? null
+                      : l.weightAvgLabel(
+                          formatMacroNumber(l, controller.averageRecentWeight!),
+                        ),
                 ),
               ],
               const SizedBox(height: 16),
@@ -2300,6 +2383,7 @@ class _CalendarPageState extends State<CalendarPage> {
   final _detailKey = GlobalKey();
   late DateTime _selected;
   late DateTime _focused;
+  int _weeklySelectedIndex = 6;
 
   @override
   void initState() {
@@ -2564,6 +2648,11 @@ class _CalendarPageState extends State<CalendarPage> {
             ],
           ),
         ),
+        _WeeklyInsightsCard(
+          controller: controller,
+          selectedIndex: _weeklySelectedIndex,
+          onSelect: (index) => setState(() => _weeklySelectedIndex = index),
+        ),
         SectionCard(
           key: _detailKey,
           highlighted: entry != null,
@@ -2771,6 +2860,139 @@ class _CalendarLegendItem extends StatelessWidget {
       Text(label, style: Theme.of(context).textTheme.bodyMedium),
     ],
   );
+}
+
+class _WeeklyInsightsCard extends StatelessWidget {
+  const _WeeklyInsightsCard({
+    required this.controller,
+    required this.selectedIndex,
+    required this.onSelect,
+  });
+
+  final AppController controller;
+  final int selectedIndex;
+  final ValueChanged<int> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final theme = Theme.of(context);
+    final palette = AppSurfacePalette.of(context);
+    final points = controller.weeklyNutritionPoints(controller.now());
+    final safeIndex = selectedIndex.clamp(0, points.length - 1);
+    final selectedPoint = points[safeIndex];
+    final loggedDays = points.where((p) => !p.logged.isZero).toList();
+    final avgKcal = loggedDays.isEmpty
+        ? 0.0
+        : loggedDays.fold<double>(0, (sum, p) => sum + p.logged.calories) /
+              loggedDays.length;
+    final fmt = NumberFormat('0', l.localeName);
+
+    final bars = [
+      for (final point in points)
+        WeeklyBarDatum(
+          date: point.date,
+          shortLabel: calendarWeekdayLabel(
+            l,
+            DateTime.parse(point.date).weekday,
+          ),
+          loggedCalories: point.logged.calories,
+          targetCalories: point.target?.calories ?? 0,
+          isTraining: point.schedule?.kind == DayKind.training,
+          checkedIn: point.checkIn != null,
+        ),
+    ];
+
+    return SectionCard(
+      key: const ValueKey('weekly_insights_card'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(l.weeklyInsightsTitle, style: theme.textTheme.titleLarge),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              StatPill(
+                icon: Icons.bar_chart_rounded,
+                label: l.weeklyAvgKcal(fmt.format(avgKcal.round())),
+                backgroundColor: palette.accentSoft,
+                foregroundColor: readableAccent(
+                  theme.colorScheme.primary,
+                  palette.accentSoft,
+                ),
+              ),
+              StatPill(
+                icon: Icons.check_circle_outline_rounded,
+                label: l.weeklyDaysOnTarget(loggedDays.length, points.length),
+                backgroundColor: palette.proteinSoft,
+                foregroundColor: palette.proteinOnSoft,
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          if (loggedDays.isEmpty)
+            Text(
+              l.weeklyNoData,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            )
+          else ...[
+            WeeklyCaloriesChart(
+              data: bars,
+              selectedIndex: safeIndex,
+              onSelect: onSelect,
+            ),
+            const SizedBox(height: 12),
+            AnimatedSwitcher(
+              duration: motionDuration(
+                context,
+                const Duration(milliseconds: 180),
+              ),
+              child: Container(
+                key: ValueKey('weekly_detail_${selectedPoint.date}'),
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: palette.cardSubtle,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      dateLabel(context, DateTime.parse(selectedPoint.date)),
+                      style: theme.textTheme.titleSmall,
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      selectedPoint.logged.isZero
+                          ? l.noMealEntries
+                          : '${caloriesSummaryLabel(l, selectedPoint.logged)} · ${macrosSummaryLabel(l, selectedPoint.logged)}',
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    if (selectedPoint.checkIn case final ci?) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        checkInLabel(l, ci),
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: palette.proteinOnSoft,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 }
 
 class SettingsPage extends StatelessWidget {
@@ -3065,6 +3287,42 @@ class SettingsPage extends StatelessWidget {
                 ),
                 icon: const Icon(Icons.tune_rounded),
                 label: Text(l.accentAction),
+              ),
+            ],
+          ),
+        ),
+        SectionCard(
+          key: const ValueKey('settings_backup_card'),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: palette.accentSoft,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Icon(Icons.backup_outlined, color: ink, size: 22),
+              ),
+              const SizedBox(height: 14),
+              Text(l.backupTitle, style: theme.textTheme.titleLarge),
+              const SizedBox(height: 6),
+              Text(
+                l.backupSubtitle,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 14),
+              FilledButton.tonalIcon(
+                key: const ValueKey('open_backup_dialog'),
+                onPressed: () => showDialog<void>(
+                  context: context,
+                  barrierDismissible: false,
+                  builder: (_) => BackupDialog(controller: controller),
+                ),
+                icon: const Icon(Icons.import_export_rounded),
+                label: Text(l.backupAction),
               ),
             ],
           ),

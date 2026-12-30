@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../domain/models.dart';
 import '../services/calculation_service.dart';
@@ -401,20 +402,20 @@ class WeightTrendSparkline extends StatelessWidget {
     required this.entries,
     this.height = 72,
     this.rangeLabel,
+    this.averageLabel,
   });
 
   final List<WeightEntry> entries;
   final double height;
   final String? rangeLabel;
+  final String? averageLabel;
 
   @override
   Widget build(BuildContext context) {
     if (entries.length < 2) return const SizedBox.shrink();
+    final theme = Theme.of(context);
     final palette = AppSurfacePalette.of(context);
-    final accent = readableAccent(
-      Theme.of(context).colorScheme.primary,
-      palette.card,
-    );
+    final accent = readableAccent(theme.colorScheme.primary, palette.card);
     final duration = motionDuration(context, const Duration(milliseconds: 450));
     final values = entries.map((e) => e.kilograms).toList();
     final minVal = values.reduce(math.min);
@@ -422,12 +423,32 @@ class WeightTrendSparkline extends StatelessWidget {
     final displayRange =
         rangeLabel ??
         '${minVal.toStringAsFixed(1)}–${maxVal.toStringAsFixed(1)} kg';
+    final semanticsParts = [
+      if (rangeLabel != null && rangeLabel!.isNotEmpty) rangeLabel!,
+      if (averageLabel != null && averageLabel!.isNotEmpty) averageLabel!,
+    ];
 
     return Semantics(
-      label: rangeLabel ?? '',
+      label: semanticsParts.join(', '),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (averageLabel != null && averageLabel!.isNotEmpty) ...[
+            Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: Text(
+                averageLabel!,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                  fontWeight: FontWeight.w600,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+            const SizedBox(height: 4),
+          ],
           SizedBox(
             height: height,
             width: double.infinity,
@@ -448,25 +469,31 @@ class WeightTrendSparkline extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
                 entries.first.date.substring(5),
-                style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
                 ),
               ),
-              Text(
-                displayRange,
-                style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  fontFeatures: const [FontFeature.tabularFigures()],
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  displayRange,
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
                 ),
               ),
+              const SizedBox(width: 8),
               Text(
                 entries.last.date.substring(5),
-                style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
                 ),
               ),
             ],
@@ -597,4 +624,302 @@ class _SparklinePainter extends CustomPainter {
       oldDelegate.haloColor != haloColor ||
       oldDelegate.gridColor != gridColor ||
       oldDelegate.values != values;
+}
+
+/// Data point for a single day in [WeeklyCaloriesChart].
+class WeeklyBarDatum {
+  const WeeklyBarDatum({
+    required this.date,
+    required this.shortLabel,
+    required this.loggedCalories,
+    required this.targetCalories,
+    required this.isTraining,
+    required this.checkedIn,
+  });
+
+  final String date;
+  final String shortLabel;
+  final double loggedCalories;
+  final double targetCalories;
+  final bool isTraining;
+  final bool checkedIn;
+}
+
+/// Interactive 7-day vertical calorie bar chart with target reference line.
+class WeeklyCaloriesChart extends StatelessWidget {
+  const WeeklyCaloriesChart({
+    super.key,
+    required this.data,
+    required this.selectedIndex,
+    required this.onSelect,
+    this.height = 148,
+  });
+
+  final List<WeeklyBarDatum> data;
+  final int selectedIndex;
+  final ValueChanged<int> onSelect;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    if (data.isEmpty) return const SizedBox.shrink();
+    final theme = Theme.of(context);
+    final palette = AppSurfacePalette.of(context);
+    final accent = readableAccent(theme.colorScheme.primary, palette.card);
+    final duration = motionDuration(context, const Duration(milliseconds: 380));
+    final plotHeight = math.max(64.0, height - 44.0);
+
+    final targetDays = data.where((d) => d.targetCalories > 0).toList();
+    final avgTarget = targetDays.isEmpty
+        ? 0.0
+        : targetDays.fold<double>(0.0, (sum, d) => sum + d.targetCalories) /
+              targetDays.length;
+    final maxLogged = data.fold<double>(
+      0.0,
+      (best, d) => math.max(best, d.loggedCalories),
+    );
+    final maxTarget = data.fold<double>(
+      0.0,
+      (best, d) => math.max(best, d.targetCalories),
+    );
+    final ceiling = math.max(maxLogged, math.max(avgTarget, maxTarget));
+    final maxScale = ceiling <= 0 ? 1.0 : ceiling * 1.1;
+    final targetRatio = avgTarget > 0
+        ? (avgTarget / maxScale).clamp(0.0, 1.0)
+        : null;
+
+    Color barColorFor(WeeklyBarDatum item, bool isSelected) {
+      if (item.loggedCalories <= 0) {
+        return isSelected ? accent.withValues(alpha: 0.35) : palette.border;
+      }
+      final Color base;
+      if (item.targetCalories > 0 &&
+          item.loggedCalories > item.targetCalories * 1.05) {
+        base = palette.carbs;
+      } else if (item.targetCalories > 0 &&
+          item.loggedCalories >= item.targetCalories * 0.85) {
+        base = palette.protein;
+      } else {
+        base = accent;
+      }
+      return isSelected ? base : base.withValues(alpha: 0.62);
+    }
+
+    return Material(
+      type: MaterialType.transparency,
+      child: Stack(
+        children: [
+          if (targetRatio != null)
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 4,
+              height: plotHeight,
+              child: IgnorePointer(
+                child: CustomPaint(
+                  painter: _TargetLinePainter(
+                    ratio: targetRatio,
+                    color: theme.colorScheme.onSurfaceVariant.withValues(
+                      alpha: 0.35,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              for (var index = 0; index < data.length; index++)
+                Expanded(
+                  child: _WeeklyBarColumn(
+                    index: index,
+                    item: data[index],
+                    isSelected: index == selectedIndex,
+                    plotHeight: plotHeight,
+                    maxScale: maxScale,
+                    duration: duration,
+                    barColor: barColorFor(data[index], index == selectedIndex),
+                    accent: accent,
+                    palette: palette,
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      onSelect(index);
+                    },
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _WeeklyBarColumn extends StatelessWidget {
+  const _WeeklyBarColumn({
+    required this.index,
+    required this.item,
+    required this.isSelected,
+    required this.plotHeight,
+    required this.maxScale,
+    required this.duration,
+    required this.barColor,
+    required this.accent,
+    required this.palette,
+    required this.onTap,
+  });
+
+  final int index;
+  final WeeklyBarDatum item;
+  final bool isSelected;
+  final double plotHeight;
+  final double maxScale;
+  final Duration duration;
+  final Color barColor;
+  final Color accent;
+  final AppSurfacePalette palette;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final hasCalories = item.loggedCalories > 0;
+    final norm = hasCalories
+        ? (item.loggedCalories / maxScale).clamp(0.0, 1.0)
+        : 0.0;
+    final targetBarHeight = hasCalories
+        ? math.max(8.0, norm * plotHeight)
+        : 6.0;
+    final dotColor = isSelected
+        ? accent
+        : (item.isTraining ? palette.protein : palette.rest);
+
+    return Semantics(
+      button: true,
+      selected: isSelected,
+      label: '${item.shortLabel}, ${item.loggedCalories.round()} kcal',
+      excludeSemantics: true,
+      child: InkWell(
+        key: ValueKey('weekly_bar_$index'),
+        borderRadius: BorderRadius.circular(12),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(
+                height: plotHeight,
+                child: Align(
+                  alignment: Alignment.bottomCenter,
+                  child: TweenAnimationBuilder<double>(
+                    tween: Tween<double>(
+                      begin: hasCalories ? 0.0 : 6.0,
+                      end: targetBarHeight,
+                    ),
+                    duration: duration,
+                    curve: Curves.easeOutCubic,
+                    builder: (context, animatedHeight, _) => Container(
+                      width: 20,
+                      height: animatedHeight.clamp(0.0, plotHeight),
+                      decoration: BoxDecoration(
+                        color: barColor,
+                        borderRadius: BorderRadius.circular(7),
+                        border: isSelected && hasCalories
+                            ? Border.all(
+                                color: theme.colorScheme.onSurface.withValues(
+                                  alpha: 0.14,
+                                ),
+                                width: 1,
+                              )
+                            : null,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                decoration: BoxDecoration(
+                  color: isSelected ? palette.accentSoft : Colors.transparent,
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: isSelected ? accent : Colors.transparent,
+                    width: 1.2,
+                  ),
+                ),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    item.shortLabel,
+                    maxLines: 1,
+                    softWrap: false,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: isSelected
+                          ? accent
+                          : theme.colorScheme.onSurfaceVariant,
+                      fontWeight: isSelected
+                          ? FontWeight.w700
+                          : FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 4),
+              SizedBox(
+                height: 5,
+                child: item.checkedIn
+                    ? Center(
+                        child: Container(
+                          width: 5,
+                          height: 5,
+                          decoration: BoxDecoration(
+                            color: dotColor,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                      )
+                    : null,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TargetLinePainter extends CustomPainter {
+  const _TargetLinePainter({required this.ratio, required this.color});
+
+  final double ratio;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final y = (size.height * (1.0 - ratio.clamp(0.0, 1.0)))
+        .clamp(1.0, math.max(1.0, size.height - 1.0))
+        .toDouble();
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 1.2
+      ..style = PaintingStyle.stroke;
+    const dashWidth = 5.0;
+    const dashSpace = 4.0;
+    var x = 4.0;
+    final endX = size.width - 4.0;
+    while (x < endX) {
+      canvas.drawLine(
+        Offset(x, y),
+        Offset(math.min(x + dashWidth, endX), y),
+        paint,
+      );
+      x += dashWidth + dashSpace;
+    }
+  }
+
+  @override
+  bool shouldRepaint(_TargetLinePainter oldDelegate) =>
+      oldDelegate.ratio != ratio || oldDelegate.color != color;
 }

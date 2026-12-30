@@ -136,6 +136,23 @@ class _MealDialogState extends State<MealDialog> {
     });
   }
 
+  void _scaleMacros(double factor) {
+    final carbs = _parseGram(_carbs.text) ?? 0;
+    final protein = _parseGram(_protein.text) ?? 0;
+    final fat = _parseGram(_fat.text) ?? 0;
+    double scale(double value) {
+      final clamped = (value * factor).clamp(0.0, 5000.0);
+      return (clamped * 10).round() / 10;
+    }
+
+    HapticFeedback.selectionClick();
+    setState(() {
+      _carbs.text = _fmt(scale(carbs));
+      _protein.text = _fmt(scale(protein));
+      _fat.text = _fmt(scale(fat));
+    });
+  }
+
   Future<void> _save() async {
     if (_saving || !_form.currentState!.validate()) return;
     setState(() {
@@ -282,6 +299,37 @@ class _MealDialogState extends State<MealDialog> {
                     ],
                   ),
                 ),
+                if (draft.carbsG > 0 ||
+                    draft.proteinG > 0 ||
+                    draft.fatG > 0) ...[
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        l.portionScaleLabel,
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                      for (final preset in const [
+                        (key: 'scale_meal_0.5', label: '×0.5', factor: 0.5),
+                        (key: 'scale_meal_1.5', label: '×1.5', factor: 1.5),
+                        (key: 'scale_meal_2', label: '×2', factor: 2.0),
+                      ])
+                        ActionChip(
+                          key: ValueKey(preset.key),
+                          visualDensity: VisualDensity.compact,
+                          label: Text(preset.label),
+                          onPressed: _saving
+                              ? null
+                              : () => _scaleMacros(preset.factor),
+                        ),
+                    ],
+                  ),
+                ],
                 const SizedBox(height: 14),
                 TextFormField(
                   key: const ValueKey('meal_food_name'),

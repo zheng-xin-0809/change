@@ -168,6 +168,89 @@ class SmoothTabSwitcher extends StatelessWidget {
   }
 }
 
+/// State-preserving directional fade + horizontal slide between top-level
+/// navigation tabs using an [IndexedStack] so scroll positions, selected dates,
+/// and per-tab widget state survive every tab switch.
+class PreservedTabSwitcher extends StatefulWidget {
+  const PreservedTabSwitcher({
+    super.key,
+    required this.currentIndex,
+    required this.children,
+  });
+
+  final int currentIndex;
+  final List<Widget> children;
+
+  @override
+  State<PreservedTabSwitcher> createState() => _PreservedTabSwitcherState();
+}
+
+class _PreservedTabSwitcherState extends State<PreservedTabSwitcher>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 220),
+    value: 1.0,
+  );
+  late final CurvedAnimation _curved = CurvedAnimation(
+    parent: _controller,
+    curve: Curves.easeOutQuart,
+  );
+  double _direction = 1.0;
+  bool _disableAnimations = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _disableAnimations = MediaQuery.disableAnimationsOf(context);
+    if (_disableAnimations && _controller.isAnimating) {
+      _controller.value = 1.0;
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant PreservedTabSwitcher oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.currentIndex != widget.currentIndex) {
+      _direction = widget.currentIndex >= oldWidget.currentIndex ? 1.0 : -1.0;
+      if (_disableAnimations) {
+        _controller.value = 1.0;
+      } else {
+        _controller.forward(from: 0.0);
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _curved.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final stack = IndexedStack(
+      index: widget.currentIndex,
+      children: widget.children,
+    );
+    return AnimatedBuilder(
+      animation: _curved,
+      builder: (context, child) {
+        final t = _curved.value.clamp(0.0, 1.0);
+        return Opacity(
+          opacity: t,
+          child: Transform.translate(
+            offset: Offset(_direction * 14 * (1 - t), 0),
+            child: child,
+          ),
+        );
+      },
+      child: stack,
+    );
+  }
+}
+
 /// Finite one-shot spring pop for celebratory badges, streaks, and status pills.
 class SpringPop extends StatelessWidget {
   const SpringPop({

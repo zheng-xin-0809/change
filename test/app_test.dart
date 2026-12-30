@@ -1205,4 +1205,140 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'weekly 7-day chart, plan templates, meal portion scaling, tab preservation and offline backup restore',
+    (tester) async {
+      final records = MemoryRecordStore();
+      final themes = MemoryThemeModeStore();
+      final accents = MemoryAccentStore();
+      final clock = DateTime(2026, 10, 12, 10);
+      final key = GlobalKey();
+      final controller = await start(
+        tester,
+        records: records,
+        themes: themes,
+        accents: accents,
+        now: () => clock,
+        imageKey: key,
+      );
+      await controller.saveWeight(
+        const WeightEntry(date: '2026-10-10', kilograms: 70.6),
+      );
+      await controller.saveWeight(
+        const WeightEntry(date: '2026-10-12', kilograms: 70.0),
+      );
+      await controller.createPlan('系统计划');
+
+      // Apply 1-tap PPL weekly template on Plans page.
+      await tester.tap(find.byKey(const ValueKey('nav_1')));
+      await tester.pumpAndSettle();
+      await reveal(tester, find.byKey(const ValueKey('template_ppl')));
+      await tester.tap(find.byKey(const ValueKey('template_ppl')));
+      await tester.pumpAndSettle();
+      expect(controller.weeklySchedule(1)!.kind, DayKind.training);
+      expect(controller.weeklySchedule(7)!.kind, DayKind.rest);
+      await snapshot(tester, key, 'plans_templates_zh');
+
+      // Verify portion scaling chips inside MealDialog (x1.5) from Home.
+      await tester.tap(find.byKey(const ValueKey('nav_0')));
+      await tester.pumpAndSettle();
+      await reveal(tester, find.byKey(const ValueKey('home_meal_breakfast')));
+      await tester.tap(find.byKey(const ValueKey('home_meal_breakfast')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('meal_food_name')),
+        '鸡胸米饭',
+      );
+      await tester.enterText(find.byKey(const ValueKey('meal_carbs')), '40');
+      await tester.enterText(find.byKey(const ValueKey('meal_protein')), '30');
+      await tester.enterText(find.byKey(const ValueKey('meal_fat')), '10');
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const ValueKey('scale_meal_1.5')));
+      await tester.tap(find.byKey(const ValueKey('scale_meal_1.5')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('save_meal')));
+      await tester.pumpAndSettle();
+      final savedMeal = controller.mealsForDate('2026-10-12').single;
+      expect(savedMeal.carbsG, 60);
+      expect(savedMeal.proteinG, 45);
+      expect(savedMeal.fatG, 15);
+
+      // Seed another day in the last 7 days so WeeklyCaloriesChart shows bars.
+      await controller.saveMeal(
+        const MealEntry(
+          id: '',
+          date: '2026-10-10',
+          type: MealType.postWorkout,
+          foodName: '牛肉面',
+          carbsG: 90,
+          proteinG: 40,
+          fatG: 16,
+        ),
+      );
+      await controller.completeDate('2026-10-12');
+
+      // Verify tab state preservation on DietPage (switch to prev day, switch tab, return).
+      await tester.tap(find.byKey(const ValueKey('nav_2')));
+      await tester.pumpAndSettle();
+      await reveal(tester, find.byKey(const ValueKey('diet_prev_day')));
+      await tester.tap(find.byKey(const ValueKey('diet_prev_day')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('diet_today_button')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('nav_0')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('nav_2')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('diet_today_button')), findsOneWidget);
+
+      // Check 7-day WeeklyCaloriesChart on Calendar page and tap another day bar.
+      await tester.tap(find.byKey(const ValueKey('nav_3')));
+      await tester.pumpAndSettle();
+      await reveal(tester, find.byKey(const ValueKey('weekly_insights_card')));
+      expect(find.byKey(const ValueKey('weekly_bar_6')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('weekly_bar_4')));
+      await tester.pumpAndSettle();
+      await snapshot(tester, key, 'calendar_weekly_zh');
+
+      // Test Offline Backup & Restore dialog in Settings.
+      final exportedJson = await controller.exportBackupJson();
+      await controller.deletePlan(controller.activePlan!.id);
+      expect(controller.plans, isEmpty);
+
+      await tester.tap(find.byKey(const ValueKey('nav_4')));
+      await tester.pumpAndSettle();
+      await reveal(tester, find.byKey(const ValueKey('open_backup_dialog')));
+      await tester.tap(find.byKey(const ValueKey('open_backup_dialog')));
+      await tester.pumpAndSettle();
+      await snapshot(tester, key, 'backup_dialog_zh');
+
+      // Paste invalid JSON first -> rejected cleanly.
+      await tester.enterText(
+        find.byKey(const ValueKey('backup_json_input')),
+        '{broken',
+      );
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('restore_backup_button')),
+      );
+      await tester.tap(find.byKey(const ValueKey('restore_backup_button')));
+      await tester.pumpAndSettle();
+      expect(controller.plans, isEmpty);
+
+      // Paste valid backup JSON -> confirm -> full state restored!
+      await tester.enterText(
+        find.byKey(const ValueKey('backup_json_input')),
+        exportedJson,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('restore_backup_button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('confirm_restore_backup')));
+      await tester.pumpAndSettle();
+      expect(controller.plans, hasLength(1));
+      expect(controller.activePlan!.name, '系统计划');
+      expect(controller.mealsForDate('2026-10-12'), hasLength(1));
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

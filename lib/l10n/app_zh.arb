@@ -429,5 +429,89 @@
       }
     }
   },
-  "swipeToDeleteHint": "左滑或点垃圾桶可删除，支持撤销"
+  "swipeToDeleteHint": "左滑或点垃圾桶可删除，支持撤销",
+  "weeklyInsightsTitle": "近 7 天饮食与训练",
+  "weeklyAvgKcal": "日均 {kcal} 千卡",
+  "@weeklyAvgKcal": {
+    "placeholders": {
+      "kcal": {
+        "type": "String"
+      }
+    }
+  },
+  "weeklyDaysOnTarget": "{hit}/{total} 天已记录",
+  "@weeklyDaysOnTarget": {
+    "placeholders": {
+      "hit": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "weeklyNoData": "最近 7 天还没有餐食记录，开始记录后这里会显示趋势柱状图。",
+  "weightAvgLabel": "近期均重 {avg} 千克",
+  "@weightAvgLabel": {
+    "placeholders": {
+      "avg": {
+        "type": "String"
+      }
+    }
+  },
+  "portionScaleLabel": "份量缩放",
+  "backupTitle": "离线备份与恢复",
+  "backupSubtitle": "导出纯文本 JSON 备份到剪贴板，或粘贴备份恢复全部本地记录，不经过任何云端。",
+  "backupAction": "备份与恢复",
+  "backupExportTitle": "导出当前数据",
+  "backupSummary": "{plans} 个计划 · {weights} 条体重 · {meals} 条餐食 · {checkIns} 次打卡",
+  "@backupSummary": {
+    "placeholders": {
+      "plans": {
+        "type": "int"
+      },
+      "weights": {
+        "type": "int"
+      },
+      "meals": {
+        "type": "int"
+      },
+      "checkIns": {
+        "type": "int"
+      }
+    }
+  },
+  "backupCopyJson": "复制备份 JSON",
+  "backupCopied": "备份 JSON 已复制到剪贴板",
+  "backupRestoreTitle": "从备份恢复",
+  "backupRestoreHint": "在此粘贴之前导出的 JSON 备份内容",
+  "backupRestoreAction": "恢复备份",
+  "backupRestoreConfirmTitle": "确认覆盖当前记录？",
+  "backupRestoreConfirmBody": "将恢复 {plans} 个计划、{weights} 条体重、{meals} 条餐食和 {checkIns} 次打卡，并替换当前设备上的记录。",
+  "@backupRestoreConfirmBody": {
+    "placeholders": {
+      "plans": {
+        "type": "int"
+      },
+      "weights": {
+        "type": "int"
+      },
+      "meals": {
+        "type": "int"
+      },
+      "checkIns": {
+        "type": "int"
+      }
+    }
+  },
+  "backupRestored": "本地记录已从备份恢复",
+  "backupInvalidJson": "备份格式无效，请检查是否完整粘贴了 JSON 内容。",
+  "backupParseFailed": "恢复失败，原有记录保持不变。",
+  "templateQuickApplyTitle": "快捷套用周分化模板",
+  "templatePpl": "推拉腿（6练1休）",
+  "templateUpperLower": "上下肢（4练3休）",
+  "templateThreeDay": "三分化（3练4休）",
+  "templateApplied": "已套用周模板，可继续逐天微调",
+  "quickSetupWeight": "去记体重",
+  "quickSetupSchedule": "设置今日安排"
 }

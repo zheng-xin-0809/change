@@ -443,5 +443,89 @@
       }
     }
   },
-  "swipeToDeleteHint": "Swipe left or tap delete; undo available"
+  "swipeToDeleteHint": "Swipe left or tap delete; undo available",
+  "weeklyInsightsTitle": "7-day nutrition & training",
+  "weeklyAvgKcal": "Avg {kcal} kcal/day",
+  "@weeklyAvgKcal": {
+    "placeholders": {
+      "kcal": {
+        "type": "String"
+      }
+    }
+  },
+  "weeklyDaysOnTarget": "{hit}/{total} days logged",
+  "@weeklyDaysOnTarget": {
+    "placeholders": {
+      "hit": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "weeklyNoData": "No meal logs in the last 7 days yet. Your daily bars will appear here once you log.",
+  "weightAvgLabel": "Recent avg {avg} kg",
+  "@weightAvgLabel": {
+    "placeholders": {
+      "avg": {
+        "type": "String"
+      }
+    }
+  },
+  "portionScaleLabel": "Scale portion",
+  "backupTitle": "Offline backup & restore",
+  "backupSubtitle": "Export a plain JSON backup to your clipboard or paste one to restore all local records. Fully offline.",
+  "backupAction": "Backup & restore",
+  "backupExportTitle": "Export current data",
+  "backupSummary": "{plans} plans · {weights} weights · {meals} meals · {checkIns} check-ins",
+  "@backupSummary": {
+    "placeholders": {
+      "plans": {
+        "type": "int"
+      },
+      "weights": {
+        "type": "int"
+      },
+      "meals": {
+        "type": "int"
+      },
+      "checkIns": {
+        "type": "int"
+      }
+    }
+  },
+  "backupCopyJson": "Copy backup JSON",
+  "backupCopied": "Backup JSON copied to clipboard",
+  "backupRestoreTitle": "Restore from backup",
+  "backupRestoreHint": "Paste previously exported JSON backup here",
+  "backupRestoreAction": "Restore backup",
+  "backupRestoreConfirmTitle": "Replace current records?",
+  "backupRestoreConfirmBody": "This will restore {plans} plans, {weights} weights, {meals} meals, and {checkIns} check-ins, replacing current data on this device.",
+  "@backupRestoreConfirmBody": {
+    "placeholders": {
+      "plans": {
+        "type": "int"
+      },
+      "weights": {
+        "type": "int"
+      },
+      "meals": {
+        "type": "int"
+      },
+      "checkIns": {
+        "type": "int"
+      }
+    }
+  },
+  "backupRestored": "Records restored from backup",
+  "backupInvalidJson": "Invalid backup format. Make sure the full JSON was pasted.",
+  "backupParseFailed": "Restore failed. Existing records were kept.",
+  "templateQuickApplyTitle": "Quick-apply weekly split",
+  "templatePpl": "Push / Pull / Legs (6d)",
+  "templateUpperLower": "Upper / Lower (4d)",
+  "templateThreeDay": "3-Day Split (3d)",
+  "templateApplied": "Weekly template applied. Edit any day anytime.",
+  "quickSetupWeight": "Log weight",
+  "quickSetupSchedule": "Set today"
 }

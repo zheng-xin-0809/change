@@ -122,3 +122,16 @@ python tools/dev.py integration -d 设备ID
 - `flutter build apk --debug`：成功，105.8 秒；183,985,182 字节，约 175.5 MiB。
 - APK：`build/app/outputs/flutter-apk/app-debug.apk`。
 - SHA256：`0A0BB317B41C7C87537E686E9819F5B1D149B462DA538AAE767F8C8CA6C9370F`。
+
+## 第三轮多智能体迭代：7 天营养柱状图、周模板、份量缩放、状态保持与离线备份（2026-12-30）
+
+- 通过 3 路并行实现子智能体完成功能扩展与体验闭环，沿用 SQLite `schemaVersion = 1` 零迁移兼容，不新增任何外部依赖。
+- **近 7 天饮食与训练趋势图**：新增 `mealsInRange` 范围查询与 `WeeklyCaloriesChart` 可交互圆角柱状图（虚线日均目标参考线、按达标/超标语义着色、点击任意一天切换当日碳蛋脂与打卡详情、预加载近 7 天餐食）。
+- **100% 离线 JSON 备份与原子恢复**：新增 `BackupService`（严格版本与全字段校验）与设置页 `BackupDialog`（实时汇总记录数、一键复制 JSON 到剪贴板、粘贴实时预览与二次确认原子事务恢复）。
+- **计划周分化模板与录餐提效**：计划页新增 3 套一键套用周模板（推拉腿 6 练 1 休 / 上下肢 4 练 3 休 / 三分化 3 练 4 休，事务批量写入）；录餐弹窗新增 `×0.5 / ×1.5 / ×2` 份量缩放芯片；体重折线补充近期均重显示；首页未配置体重或今日安排时提供直达引导按钮。
+- **状态保持切页容器**：新增 `PreservedTabSwitcher`（`IndexedStack` + 220ms 方向感知淡入微滑），在五个 Tab 之间切换不再丢失饮食页所选日期、日历页所选月份与页面滚动位置。
+- 格式化、`flutter gen-l10n`（`untranslated_messages.json` 为 `{}`）、`flutter analyze`（No issues found）通过；`flutter test`：**45 项全部通过**（新增 `test/backup_test.dart` 与端到端界面测试）。
+- 已核对 `calendar_weekly_zh.png`、`plans_templates_zh.png`、`backup_dialog_zh.png`、`meal_dialog_zh.png` 与 `home_zh.png` 渲染截图，布局与视觉效果均正常。
+- `flutter build apk --debug`：成功，92.7 秒；184,060,955 字节，约 175.5 MiB。
+- APK：`build/app/outputs/flutter-apk/app-debug.apk`。
+- SHA256：`20CE53876A9F3954E3FAFA4B3EF83A78B54FE971CF906705EE3D7D1A920BDC99`。

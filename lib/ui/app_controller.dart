@@ -8,7 +8,26 @@ import '../data/theme_store.dart';
 import '../domain/accent_color.dart';
 import '../domain/models.dart';
 import '../domain/nutrition_config.dart';
+import '../services/backup_service.dart';
 import '../services/calculation_service.dart';
+
+export '../services/backup_service.dart' show BackupPayload;
+
+class DailyNutritionPoint {
+  const DailyNutritionPoint({
+    required this.date,
+    required this.logged,
+    this.target,
+    this.schedule,
+    this.checkIn,
+  });
+
+  final String date;
+  final MacroTargets logged;
+  final MacroTargets? target;
+  final DaySchedule? schedule;
+  final CheckIn? checkIn;
+}
 
 class _FallbackNutritionConfigStore implements NutritionConfigStore {
   NutritionConfig _config = NutritionConfig.defaults;
@@ -71,6 +90,15 @@ class AppController extends ChangeNotifier {
     return rounded == 0 ? 0.0 : rounded;
   }
 
+  double? get averageRecentWeight {
+    if (_weightHistory.isEmpty) return null;
+    final sum = _weightHistory.fold<double>(
+      0,
+      (total, entry) => total + entry.kilograms,
+    );
+    return MacroTargets.round1(sum / _weightHistory.length);
+  }
+
   bool ready = false;
   bool loading = false;
   bool startupFailed = false;
@@ -87,6 +115,7 @@ class AppController extends ChangeNotifier {
   final Map<String, CheckIn> _checkIns = {};
   final Map<String, List<MealEntry>> _mealsByDate = {};
   bool savingMeal = false;
+  bool restoringBackup = false;
   CheckIn? checkInFor(String date) => _checkIns[date];
   List<CheckIn> get checkIns => List.unmodifiable(_checkIns.values);
 
@@ -179,11 +208,76 @@ class AppController extends ChangeNotifier {
     return null;
   }
 
+  List<DailyNutritionPoint> weeklyNutritionPoints(
+    DateTime endDate, {
+    int days = 7,
+  }) {
+    if (days <= 0) return const [];
+    final start = DateTime(
+      endDate.year,
+      endDate.month,
+      endDate.day - (days - 1),
+    );
+    final points = <DailyNutritionPoint>[];
+    for (var i = 0; i < days; i++) {
+      final date = localDateKey(
+        DateTime(start.year, start.month, start.day + i),
+      );
+      points.add(
+        DailyNutritionPoint(
+          date: date,
+          logged: mealTotalsForDate(date),
+          target: nutritionTargetsForDate(date)?.daily,
+          schedule: scheduleForDate(date),
+          checkIn: checkInFor(date),
+        ),
+      );
+    }
+    return points;
+  }
+
   Locale? get locale => switch (languageMode) {
     LanguageMode.system => null,
     LanguageMode.zh => const Locale('zh'),
     LanguageMode.en => const Locale('en'),
   };
+
+  Future<void> _preloadRecentMeals() async {
+    _mealsByDate.clear();
+    final current = now();
+    final start = DateTime(current.year, current.month, current.day - 6);
+    final startDate = localDateKey(start);
+    final endDate = localDateKey(current);
+    final entries = await records.mealsInRange(startDate, endDate);
+    for (var i = 0; i < 7; i++) {
+      final key = localDateKey(
+        DateTime(start.year, start.month, start.day + i),
+      );
+      _mealsByDate[key] = <MealEntry>[];
+    }
+    for (final entry in entries) {
+      _mealsByDate.putIfAbsent(entry.date, () => <MealEntry>[]).add(entry);
+    }
+  }
+
+  Future<void> _reloadRecordsFromStore() async {
+    latest = await records.latestWeight();
+    _weightHistory = await records.recentWeights();
+    _plans = await records.plans();
+    _weekly.clear();
+    for (final plan in _plans) {
+      _weekly[plan.id] = await records.planDays(plan.id);
+    }
+    _overrides.clear();
+    for (final day in await records.dayOverrides()) {
+      _overrides[day.date] = day.schedule;
+    }
+    _checkIns.clear();
+    for (final entry in await records.checkIns()) {
+      _checkIns[entry.date] = entry;
+    }
+    await _preloadRecentMeals();
+  }
 
   Future<void> initialize() async {
     if (loading) return;
@@ -196,29 +290,7 @@ class AppController extends ChangeNotifier {
       themeMode = await themeModeStore.read();
       nutritionConfig = await nutritionConfigStore.read();
       await records.initialize();
-      latest = await records.latestWeight();
-      _weightHistory = await records.recentWeights();
-      _plans = await records.plans();
-      _weekly.clear();
-      for (final plan in _plans) {
-        _weekly[plan.id] = await records.planDays(plan.id);
-      }
-      _overrides.clear();
-      for (final day in await records.dayOverrides()) {
-        _overrides[day.date] = day.schedule;
-      }
-      _checkIns.clear();
-      for (final entry in await records.checkIns()) {
-        _checkIns[entry.date] = entry;
-      }
-      _mealsByDate.clear();
-      final current = now();
-      final today = localDateKey(current);
-      final yesterday = localDateKey(
-        DateTime(current.year, current.month, current.day - 1),
-      );
-      _mealsByDate[today] = await records.mealsForDate(today);
-      _mealsByDate[yesterday] = await records.mealsForDate(yesterday);
+      await _reloadRecordsFromStore();
       ready = true;
     } catch (_) {
       startupFailed = true;
@@ -307,6 +379,34 @@ class AppController extends ChangeNotifier {
     validatedLocalDate(date);
     final entries = await records.mealsForDate(date);
     _mealsByDate[date] = entries;
+    notifyListeners();
+  }
+
+  Future<void> loadMealsInRange(String startDate, String endDate) async {
+    final start = validatedLocalDate(startDate);
+    final end = validatedLocalDate(endDate);
+    final entries = await records.mealsInRange(startDate, endDate);
+    final grouped = <String, List<MealEntry>>{};
+    if (startDate.compareTo(endDate) <= 0) {
+      var dayOffset = 0;
+      while (true) {
+        final current = DateTime(
+          start.year,
+          start.month,
+          start.day + dayOffset,
+        );
+        final key = localDateKey(current);
+        grouped[key] = <MealEntry>[];
+        if (key == endDate || current.isAfter(end)) break;
+        dayOffset++;
+      }
+    }
+    for (final entry in entries) {
+      grouped.putIfAbsent(entry.date, () => <MealEntry>[]).add(entry);
+    }
+    for (final MapEntry(:key, :value) in grouped.entries) {
+      _mealsByDate[key] = value;
+    }
     notifyListeners();
   }
 
@@ -484,6 +584,35 @@ class AppController extends ChangeNotifier {
         ];
       });
 
+  Future<void> applyWeeklyTemplate(Map<int, DaySchedule> template) async {
+    for (final weekday in template.keys) {
+      if (weekday < 1 || weekday > 7) {
+        throw ArgumentError('Invalid weekday: $weekday');
+      }
+    }
+    for (var weekday = 1; weekday <= 7; weekday++) {
+      final schedule = template[weekday];
+      if (schedule == null) {
+        throw ArgumentError('Weekly template must specify all 7 weekdays');
+      }
+      validateSchedule(schedule);
+    }
+    await _changeSchedule(() async {
+      final plan = activePlan;
+      if (plan == null) throw StateError('No active plan');
+      final days = [
+        for (var weekday = 1; weekday <= 7; weekday++)
+          PlanDay(
+            planId: plan.id,
+            weekday: weekday,
+            schedule: template[weekday]!,
+          ),
+      ];
+      await records.savePlanDaysBatch(plan.id, days);
+      _weekly[plan.id] = days;
+    });
+  }
+
   Future<void> saveDateSchedule(String date, DaySchedule schedule) =>
       _changeSchedule(() async {
         await records.saveDayOverride(
@@ -537,6 +666,77 @@ class AppController extends ChangeNotifier {
       _checkIns.remove(date);
     } finally {
       savingCheckIn = false;
+      notifyListeners();
+    }
+  }
+
+  Future<BackupPayload> buildBackupSnapshot() async {
+    final allPlans = await records.plans();
+    final allPlanDays = <PlanDay>[];
+    for (final plan in allPlans) {
+      allPlanDays.addAll(await records.planDays(plan.id));
+    }
+    final allOverrides = await records.dayOverrides();
+    final allWeights = await records.allWeights();
+    final allCheckIns = await records.checkIns();
+    final allMeals = await records.allMeals();
+    return BackupPayload(
+      exportedAt: now().toUtc(),
+      languageMode: languageMode,
+      themeMode: themeMode,
+      accentColor: accentColor,
+      nutritionConfig: nutritionConfig,
+      plans: allPlans,
+      planDays: allPlanDays,
+      dayOverrides: allOverrides,
+      weights: allWeights,
+      checkIns: allCheckIns,
+      meals: allMeals,
+    );
+  }
+
+  Future<String> exportBackupJson() async {
+    final snapshot = await buildBackupSnapshot();
+    return encodeBackup(snapshot);
+  }
+
+  Future<BackupPayload> importBackupJson(String raw) async {
+    final payload = parseBackup(raw);
+    if (restoringBackup ||
+        savingPlan ||
+        savingSchedule ||
+        savingCheckIn ||
+        savingMeal ||
+        savingWeight ||
+        savingLanguage ||
+        savingAccent ||
+        savingThemeMode ||
+        savingNutritionConfig) {
+      throw StateError('Another operation is already in progress');
+    }
+    restoringBackup = true;
+    notifyListeners();
+    try {
+      await records.replaceAllData(
+        plans: payload.plans,
+        planDays: payload.planDays,
+        dayOverrides: payload.dayOverrides,
+        weights: payload.weights,
+        checkIns: payload.checkIns,
+        meals: payload.meals,
+      );
+      await languageStore.write(payload.languageMode);
+      await themeModeStore.write(payload.themeMode);
+      await accentStore.write(payload.accentColor);
+      await nutritionConfigStore.write(payload.nutritionConfig);
+      languageMode = await languageStore.read();
+      themeMode = await themeModeStore.read();
+      accentColor = await accentStore.read();
+      nutritionConfig = await nutritionConfigStore.read();
+      await _reloadRecordsFromStore();
+      return payload;
+    } finally {
+      restoringBackup = false;
       notifyListeners();
     }
   }
